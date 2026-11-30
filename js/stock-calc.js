@@ -71,14 +71,27 @@
     }
     return null;
   }
-  // 包材目前庫存：{ total, unfolded, folded, parts }（parts 是各來源的合計，給說明與檢查用）；有共用未折盒的包材，unfolded 是整組合計
+  // 這一組裡的「總包材」（名稱就是「共用袖套盒」）：有的話，未折盒只在它身上顯示與計算，其他筆（費雪、蛋捲）只有已折盒
+  function sourceOf(d, ids) {
+    var mats = arr(d, 'materials');
+    for (var i = 0; i < ids.length; i++) {
+      var m = mats.find(function (x) { return x && same(x.id, ids[i]); });
+      if (m && String(m.name || '').replace(/\s/g, '') === '共用袖套盒') return ids[i];
+    }
+    return null;
+  }
+  // 包材目前庫存：{ total, unfolded, folded, parts }（parts 是各來源的合計，給說明與檢查用）
+  // 有共用未折盒的包材：沒有總包材時，各筆 unfolded 都是整組合計；有總包材（共用袖套盒）時，只有總包材有未折盒（整組合計），
+  // 其他筆 unfolded＝0、hideUnfolded＝true（畫面顯示「—」），總庫存＝自己的已折盒；折這些筆的已折盒增加，就扣總包材的未折盒
   function material(mid) {
     var r = materialRaw(mid), d = getDb(), ids = d ? poolIds(d, mid) : null;
     if (ids) {
-      var u = 0;
+      var u = 0, src = sourceOf(d, ids);
       ids.forEach(function (id) { u += materialRaw(id).unfolded; });
-      r.ownUnfolded = r.unfolded; r.pooled = ids.slice();
-      r.unfolded = round2(u); r.total = round2(r.unfolded + r.folded);
+      r.ownUnfolded = r.unfolded; r.pooled = ids.slice(); r.source = src;
+      if (src && !same(src, mid)) { r.unfolded = 0; r.hideUnfolded = true; }
+      else r.unfolded = round2(u);
+      r.total = round2(r.unfolded + r.folded);
     }
     return r;
   }
@@ -224,6 +237,8 @@
   function materialToPack(mid) {
     var d = getDb(), ids = d ? poolIds(d, mid) : null;
     if (!ids) return materialToPackRaw(mid);
+    var src = sourceOf(d, ids);
+    if (src && !same(src, mid)) return materialToPackRaw(mid);
     var t = 0;
     ids.forEach(function (id) { t += materialToPackRaw(id); });
     return round2(t);

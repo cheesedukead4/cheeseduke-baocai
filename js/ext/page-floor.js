@@ -402,7 +402,7 @@
     ];
     if (admin) cols.push({ label: '', render: function (p) { return '<div class="x-row-actions"><button type="button" class="btn gray" data-act="pl-edit" data-id="' + esc(p.id) + '">編輯</button> <button type="button" class="btn gray" data-act="pl-toggle" data-id="' + esc(p.id) + '">' + (p.active === false ? '啟用' : '停用') + '</button> <button type="button" class="btn red" data-act="pl-del" data-id="' + esc(p.id) + '">刪除</button></div>'; } });
     return X.ui.card('共用未折盒（兩筆共用同一份）', X.ui.table(cols, pools, { empty: '還沒有設定。' + (admin ? '按「新增共用」選出共用同一份未折盒的包材（可以把另外建的「共用袖套盒」總包材一起放進來）。' : '') }) +
-      '<p class="small" style="margin:8px 0 0">同一個實體包材分成幾筆時（例如<b>共用袖套盒（費雪）</b>、<b>共用袖套盒（蛋捲）</b>，品號都是 OPK029），這幾筆共用同一份<b>未折盒</b>：<b>折任何一筆，各筆的未折盒都一起減少</b>；進貨、初始庫存填在任何一筆，都加進同一份（<b>不要兩筆各填一次同樣的數量</b>）。已折盒、使用仍然各算各的。' + (admin ? '' : '只有管理員能改。') + '</p>',
+      '<p class="small" style="margin:8px 0 0">同一個實體包材分成幾筆時（例如<b>共用袖套盒（費雪）</b>、<b>共用袖套盒（蛋捲）</b>，品號都是 OPK029），這幾筆共用同一份<b>未折盒</b>：<b>折任何一筆，各筆的未折盒都一起減少</b>；進貨、初始庫存填在任何一筆，都加進同一份（<b>不要兩筆各填一次同樣的數量</b>）。已折盒、使用仍然各算各的。<b>如果這一組裡有名稱是「共用袖套盒」的總包材，未折盒就只顯示在它身上</b>（費雪、蛋捲兩筆顯示「—」），折費雪、蛋捲時已折盒增加，統一扣總包材的未折盒。' + (admin ? '' : '只有管理員能改。') + '</p>',
       admin ? '<button type="button" class="btn primary" data-act="pl-new" style="min-height:34px">新增共用</button>' : '');
   }
   function poolDialog(el, rec) {

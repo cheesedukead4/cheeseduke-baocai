@@ -1048,7 +1048,7 @@ function refreshMaterialInventoryCells(materialId){
    const safety=Number(m.safety)||0;
 
    setByData('data-home-total-id',m.id,live.total);
-   setByData('data-home-unfolded-id',m.id,live.unfolded);
+   setByData('data-home-unfolded-id',m.id,live.hideUnfolded?'—':live.unfolded);
    setByData('data-home-folded-id',m.id,live.folded);
    setByData('data-home-remain-id',m.id,remain);
 
@@ -1133,7 +1133,7 @@ function renderDashboard(){
    const packed=window.CMSStock?CMSStock.materialPacked(m.id):null;
    return `<tr><td class="sort-action-col">${dragHandle('material',m.id)}</td>
     <td class="code-col">${m.code||''}</td><td class="name-cell">${m.name||''}</td>
-    <td data-home-total-id="${m.id}">${stock}</td><td class="linked-stock-cell" data-home-unfolded-id="${m.id}">${unfolded}</td><td class="linked-stock-cell" data-home-folded-id="${m.id}">${folded}</td><td class="${packed==null?'manual-cell':''}">${packed==null?'—':packed}</td>
+    <td data-home-total-id="${m.id}">${stock}</td><td class="linked-stock-cell" data-home-unfolded-id="${m.id}"${live.hideUnfolded?' title="未折盒只算在「共用袖套盒」身上；這一筆折盒會扣它的未折盒"':''}>${live.hideUnfolded?'—':unfolded}</td><td class="linked-stock-cell" data-home-folded-id="${m.id}">${folded}</td><td class="${packed==null?'manual-cell':''}">${packed==null?'—':packed}</td>
     <td>${demand}</td><td data-home-remain-id="${m.id}" class="${remain<0?'neg':''}">${remain}</td><td>${safety}</td>
     <td><span data-home-status-id="${m.id}" class="sheet-status ${low?'bad':'good'}">${low?'不足':'正常'}</span></td>${etaCell(m.id,'material')}</tr>`;
  }).join(''):'<tr><td colspan="12" class="empty">尚無包材資料</td></tr>';
