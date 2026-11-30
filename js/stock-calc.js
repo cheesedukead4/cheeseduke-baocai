@@ -50,8 +50,36 @@
     return t;
   }
 
-  // 包材目前庫存：{ total, unfolded, folded, parts }（parts 是各來源的合計，給說明與檢查用）
+  // 共用未折盒（db.materialPools）：同一個實體包材分成幾筆（例如共用袖套盒（費雪）、共用袖套盒（蛋捲），品號都是 OPK029），
+  // 這幾筆共用同一份「未折盒」：各筆的初始未折盒＋進貨－折盒－折盒NG 全部加在一起，折任何一筆、進貨到任何一筆，每一筆顯示的未折盒都一樣。已折盒、使用各算各的。
+  // 還沒建立過（materialPoolsSeeded 沒設、也沒有任何一組）時，名稱對得上的「共用袖套盒（費雪）」「共用袖套盒（蛋捲）」先當一組（page-floor.js 的 seedPools 會正式寫進資料）。
+  function defaultPools(d) {
+    var mats = arr(d, 'materials').filter(function (m) { return m && m.status !== 'archived'; });
+    var find = function (key) { var hit = mats.filter(function (m) { var n = String(m.name || ''); return n.indexOf('共用袖套盒') >= 0 && n.indexOf(key) >= 0 && !/內襯|隔板|廢雪/.test(n); }); return hit.length === 1 ? hit[0] : null; };
+    var a = find('費雪'), b = find('蛋捲');
+    return a && b ? [{ materialIds: [a.id, b.id], active: true }] : [];
+  }
+  function poolIds(d, mid) {
+    var pools = arr(d, 'materialPools');
+    if (!pools.length && !d.materialPoolsSeeded) pools = defaultPools(d);
+    for (var i = 0; i < pools.length; i++) {
+      var p = pools[i];
+      if (p && p.active !== false && Array.isArray(p.materialIds) && p.materialIds.length > 1 && p.materialIds.some(function (x) { return same(x, mid); })) return p.materialIds;
+    }
+    return null;
+  }
+  // 包材目前庫存：{ total, unfolded, folded, parts }（parts 是各來源的合計，給說明與檢查用）；有共用未折盒的包材，unfolded 是整組合計
   function material(mid) {
+    var r = materialRaw(mid), d = getDb(), ids = d ? poolIds(d, mid) : null;
+    if (ids) {
+      var u = 0;
+      ids.forEach(function (id) { u += materialRaw(id).unfolded; });
+      r.ownUnfolded = r.unfolded; r.pooled = ids.slice();
+      r.unfolded = round2(u); r.total = round2(r.unfolded + r.folded);
+    }
+    return r;
+  }
+  function materialRaw(mid) {
     var d = getDb();
     var parts = { initUnfolded: 0, initFolded: 0, legacyUnfolded: 0, legacyFolded: 0, in: 0, inNg: 0, fold: 0, foldNg: 0, use: 0, useNg: 0 };
     if (!d) return { total: 0, unfolded: 0, folded: 0, parts: parts };

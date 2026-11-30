@@ -365,6 +365,47 @@
     else X.save({ silent: true });
   }
 
+  // ---------- 共用未折盒（db.materialPools）：折盒時兩筆共用袖套盒共用同一份未折盒 ----------
+  function seedPools() {
+    var d = X.db();
+    if (!d || d.materialPoolsSeeded || list('materialPools').length) return;
+    var mats = X.materials().filter(function (m) { return m && m.status !== 'archived'; });
+    var find = function (key) { var hit = mats.filter(function (m) { var n = String(m.name || ''); return n.indexOf('共用袖套盒') >= 0 && n.indexOf(key) >= 0 && !/內襯|隔板|廢雪/.test(n); }); return hit.length === 1 ? hit[0] : null; };
+    var a = find('費雪'), b = find('蛋捲');
+    if (a && b) X.ensure('materialPools').push({ id: X.uid('mp'), materialIds: [a.id, b.id], note: '同一個品號的共用袖套盒，費雪、蛋捲共用同一份未折盒', active: true, by: '系統預設', at: Date.now() });
+    d.materialPoolsSeeded = true;
+    X.save({ silent: true });
+  }
+  function poolsCardHtml() {
+    var admin = X.isAdmin(), pools = list('materialPools');
+    var cols = [
+      { label: '共用同一份未折盒的包材', render: function (p) { return wrapText((p.materialIds || []).map(function (id) { return nameOfMaterial(id); }).join('　＋　')); } },
+      { label: '備註', render: function (p) { return '<span class="small">' + esc(p.note || '') + '</span>'; } },
+      { label: '狀態', render: function (p) { return p.active === false ? X.ui.tag('停用', 'muted') : X.ui.tag('啟用', 'ok'); } }
+    ];
+    if (admin) cols.push({ label: '', render: function (p) { return '<div class="x-row-actions"><button type="button" class="btn gray" data-act="pl-toggle" data-id="' + esc(p.id) + '">' + (p.active === false ? '啟用' : '停用') + '</button> <button type="button" class="btn red" data-act="pl-del" data-id="' + esc(p.id) + '">刪除</button></div>'; } });
+    return X.ui.card('共用未折盒（兩筆共用同一份）', X.ui.table(cols, pools, { empty: '還沒有設定。' + (admin ? '按「新增共用」選出共用同一份未折盒的包材。' : '') }) +
+      '<p class="small" style="margin:8px 0 0">同一個實體包材分成幾筆時（例如<b>共用袖套盒（費雪）</b>、<b>共用袖套盒（蛋捲）</b>，品號都是 OPK029），這幾筆共用同一份<b>未折盒</b>：<b>折任何一筆，各筆的未折盒都一起減少</b>；進貨、初始庫存填在任何一筆，都加進同一份（<b>不要兩筆各填一次同樣的數量</b>）。已折盒、使用仍然各算各的。' + (admin ? '' : '只有管理員能改。') + '</p>',
+      admin ? '<button type="button" class="btn primary" data-act="pl-new" style="min-height:34px">新增共用</button>' : '');
+  }
+  function poolDialog(el) {
+    var mats = X.materials().filter(function (m) { return m && m.status !== 'archived'; });
+    var mopts = [{ value: '', label: '（選擇包材）' }].concat(mats.map(function (m) { return { value: m.id, label: (m.code ? m.code + ' ' : '') + (m.name || X.materialLabel(m)) }; }));
+    X.ui.dialog('新增共用未折盒', [
+      { name: 'm1', label: '包材 1', type: 'select', options: mopts, value: '', required: true },
+      { name: 'm2', label: '包材 2', type: 'select', options: mopts, value: '', required: true },
+      { name: 'm3', label: '包材 3（選填）', type: 'select', options: mopts, value: '' },
+      { name: 'note', label: '備註', type: 'text', value: '' }
+    ], function (f) {
+      var ids = [f.m1, f.m2, f.m3].filter(Boolean).filter(function (x, i, a) { return a.indexOf(x) === i; });
+      if (ids.length < 2) { X.toast('請至少選 2 個不同的包材'); return false; }
+      var all = X.ensure('materialPools');
+      if (all.some(function (p) { return isObj(p) && Array.isArray(p.materialIds) && p.materialIds.some(function (x) { return ids.some(function (y) { return sameId(x, y); }); }); })) { X.toast('其中有包材已經在別組共用裡了，請先刪除那一組'); return false; }
+      all.push({ id: X.uid('mp'), materialIds: ids, note: f.note || '', active: true, by: X.userName(), at: Date.now() });
+      X.save({ silent: true }); X.toast('已新增共用未折盒'); refreshQuickEntry(el);
+    });
+  }
+
   function applyVoid(recs, msg, key) {
     if (!recs.length) return false;
     if (!confirm(msg + '\n紀錄會保留並加上刪除線，但不再計算。')) return false;
@@ -619,6 +660,7 @@
   function renderQuickEntry(el) {
     try { seedFoldHidden(); } catch (e) { console.warn('折盒頁隱藏包材預設建立失敗', e); }
     try { seedLinks(); } catch (e) { console.warn('連動規則預設建立失敗', e); }
+    try { seedPools(); } catch (e) { console.warn('共用未折盒預設建立失敗', e); }
     var hsNow = cfg.hideable ? hiddenSet() : null;
     var mats = orderedMaterials().filter(function (m) { return !hsNow || !hsNow[String(m.id)]; });
     var sig = mats.map(function (m) { return [m.id, m.code, m.name, m.unit].join('\u0001'); }).join('\u0002');
@@ -963,7 +1005,7 @@
     var acts = admin ? '<button type="button" class="btn primary" data-act="lk-new" style="min-height:34px">新增連動規則</button>' + (rules.length ? '' : ' <button type="button" class="btn gray" data-act="lk-seed" style="min-height:34px">依名稱建立預設規則</button>') : '';
     box.innerHTML = X.ui.card('連動規則（自動填入）', X.ui.table(cols, rules, { empty: '還沒有連動規則。' + (admin ? '按「新增連動規則」，或「依名稱建立預設規則」（共用袖套盒蛋捲折盒 → 共用蛋捲內襯使用；共用袖套盒廢雪使用 → 共用袖套盒放入廢雪隔板使用）。' : '') }) +
       '<p class="small" style="margin:8px 0 0">例：共用袖套盒（蛋捲）<b>折盒</b> 1 個，就會耗 1 個共用蛋捲內襯（<b>使用</b>）；共用袖套盒（廢雪）<b>使用</b> 1 個，就會用 1 個共用袖套盒放入廢雪隔板（<b>使用</b>）。' +
-      '連動的紀錄不用再自己填，重複填會重複計算。' + (admin ? '' : '規則只有管理員能改。') + '</p>', acts);
+      '連動的紀錄不用再自己填，重複填會重複計算。' + (admin ? '' : '規則只有管理員能改。') + '</p>', acts) + poolsCardHtml();
   }
   function linkDialog(el, rec) {
     var mats = X.materials().filter(function (m) { return m && (m.status !== 'archived' || (rec && (sameId(rec.fromMaterialId, m.id) || sameId(rec.toMaterialId, m.id)))); });
@@ -1025,6 +1067,12 @@
       }
       else if (act === 'hide-edit') foldHideDialog(el);
       else if (act === 'dept-edit') editDeptsDialog(el);
+      else if (act === 'pl-new') poolDialog(el);
+      else if (act === 'pl-toggle') { var pt = list('materialPools').find(function (x) { return sameId(x.id, a.dataset.id); }); if (pt) { pt.active = pt.active === false; pt.by = X.userName(); pt.at = Date.now(); X.save({ silent: true }); X.toast(pt.active === false ? '已停用' : '已啟用'); refreshQuickEntry(el); } }
+      else if (act === 'pl-del') {
+        var pa = X.ensure('materialPools'), pi = pa.findIndex(function (x) { return isObj(x) && sameId(x.id, a.dataset.id); });
+        if (pi >= 0 && confirm('確定刪除這組共用嗎？刪除後各包材的未折盒會回到各自獨立計算（數字會變）。')) { pa.splice(pi, 1); X.save({ silent: true }); X.toast('已刪除'); refreshQuickEntry(el); }
+      }
       else if (act === 'lk-new') linkDialog(el, null);
       else if (act === 'lk-edit') { var lr = list('materialLinks').find(function (x) { return sameId(x.id, a.dataset.id); }); if (lr) linkDialog(el, lr); }
       else if (act === 'lk-del') {

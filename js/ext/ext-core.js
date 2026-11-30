@@ -152,6 +152,10 @@
       label: '折盒部門清單', type: 'array',
       fields: { id: '唯一代號', name: '部門名稱（折盒頁的「折盒部門」選單；movements 的 dept 欄存部門名稱）' }
     },
+    materialPools: {
+      label: '共用未折盒', type: 'array',
+      fields: { id: '唯一代號', materialIds: '共用同一份「未折盒」庫存的包材 id 清單（同一個實體包材分成幾筆，例如共用袖套盒（費雪）、共用袖套盒（蛋捲）：折任一筆，各筆的未折盒一起減少；已折盒、使用各算各的）', note: '備註', active: '是否啟用 true/false', by: '最後修改者', at: '最後修改時間（毫秒）' }
+    },
     materialLinks: {
       label: '連動規則', type: 'array',
       fields: {
