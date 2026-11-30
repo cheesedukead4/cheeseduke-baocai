@@ -20,9 +20,9 @@
  *     預購單＝入口網站訂單（portalOrders）裡預訂交貨日落在區間內的數量（品號對應，含已出貨的；還沒同步過訂單時顯示「—」）
  *     銷售預估＝業績預估裡「週區間和選的區間有重疊」的那幾週（整週都算）所有部門的預估盒數；沒填日期的週不算
  *     包裝需求＝現貨＋待進貨－這個區間的預購單－這個區間的銷售預估
- * 包材「已裝盒」＝各禮盒現貨 × 配方用量的合計（沒有任何禮盒有現貨資料時顯示「—」）
+ * 包材「已裝盒」＝本期上架各禮盒現貨 × 配方用量的合計（沒有任何禮盒有現貨資料時顯示「—」）
  * 單條「已裝盒」＝各禮盒現貨 × 配方裡這個單條的用量（單條內容物）的合計（沒有任何含這個單條的禮盒有現貨資料時顯示「—」）
- * 包材「待裝盒」＝各禮盒還要再裝的盒數（包裝需求為負數時的絕對值）× 配方用量的合計（2026-10-15 起，取代原本的檔期需求 × 配方）
+ * 包材「待裝盒」＝本期上架各禮盒還要再裝的盒數（包裝需求為負數時的絕對值）× 配方用量的合計（2026-10-15 起，取代原本的檔期需求 × 配方）
  */
 (function (root) {
   'use strict';
@@ -185,11 +185,16 @@
     var r = ranges || {};
     return round2(num(giftStock(pid)) + giftIncoming(pid) - num(giftPreorder(pid, r.pre)) - giftForecast(pid, r.fc));
   }
-  // 包材已裝盒＝各禮盒現貨 × 配方用量；沒有任何禮盒有現貨資料時回傳 null
+  // 只算本期上架的禮盒（isListedCurrent）：舊禮盒、下架的禮盒不計入已裝盒、待裝盒（2026-11-30 起）
+  function listedGift(d, pid) {
+    var p = productById(d, pid);
+    return !!p && p.isListedCurrent === true && String(p.category || '').trim() !== '單條';
+  }
+  // 包材已裝盒＝本期上架各禮盒現貨 × 配方用量；沒有任何上架禮盒有現貨資料時回傳 null
   function materialPacked(mid) {
     var d = getDb(), any = false, total = 0;
     arr(d, 'recipes').forEach(function (r) {
-      if (!r || !same(r.materialId, mid)) return;
+      if (!r || !same(r.materialId, mid) || !listedGift(d, r.productId)) return;
       var s = giftStock(r.productId);
       if (s == null) return;
       any = true;
@@ -210,12 +215,12 @@
     return any ? round2(total) : null;
   }
   // 包材待裝盒＝各禮盒「還要再裝的盒數」× 配方裡這個包材的用量，全部加總
-  // 還要再裝的盒數＝包裝需求是負數時的絕對值（包裝需求 0 以上＝不用再裝）；所有非單條的禮盒都算，和舊版檔期需求一樣不看本期上架
+  // 還要再裝的盒數＝包裝需求是負數時的絕對值（包裝需求 0 以上＝不用再裝）；只算本期上架的禮盒（2026-11-30 起，以前是所有非單條禮盒都算）
   // （已裝好的盒數要等禮盒「現貨」串接後才會從包裝需求扣掉）
   function materialToPack(mid) {
     var d = getDb(), per = Object.create(null), total = 0;
     arr(d, 'recipes').forEach(function (r) {
-      if (!r || !same(r.materialId, mid)) return;
+      if (!r || !same(r.materialId, mid) || !listedGift(d, r.productId)) return;
       var k = String(r.productId);
       per[k] = round2((per[k] || 0) + num(r.qty));
     });
