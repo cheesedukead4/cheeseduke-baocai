@@ -217,7 +217,15 @@
   // 包材待裝盒＝各禮盒「還要再裝的盒數」× 配方裡這個包材的用量，全部加總
   // 還要再裝的盒數＝包裝需求是負數時的絕對值（包裝需求 0 以上＝不用再裝）；只算本期上架的禮盒（2026-11-30 起，以前是所有非單條禮盒都算）
   // （已裝好的盒數要等禮盒「現貨」串接後才會從包裝需求扣掉）
+  // 有共用未折盒的包材（共用袖套盒（費雪）＋（蛋捲））：待裝盒是整組的合計，統一從共用的庫存扣（折盒、配方各自的需求加在一起）
   function materialToPack(mid) {
+    var d = getDb(), ids = d ? poolIds(d, mid) : null;
+    if (!ids) return materialToPackRaw(mid);
+    var t = 0;
+    ids.forEach(function (id) { t += materialToPackRaw(id); });
+    return round2(t);
+  }
+  function materialToPackRaw(mid) {
     var d = getDb(), per = Object.create(null), total = 0;
     arr(d, 'recipes').forEach(function (r) {
       if (!r || !same(r.materialId, mid) || !listedGift(d, r.productId)) return;
