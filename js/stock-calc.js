@@ -57,7 +57,10 @@
     var mats = arr(d, 'materials').filter(function (m) { return m && m.status !== 'archived'; });
     var find = function (key) { var hit = mats.filter(function (m) { var n = String(m.name || ''); return n.indexOf('共用袖套盒') >= 0 && n.indexOf(key) >= 0 && !/內襯|隔板|廢雪/.test(n); }); return hit.length === 1 ? hit[0] : null; };
     var a = find('費雪'), b = find('蛋捲');
-    return a && b ? [{ materialIds: [a.id, b.id], active: true }] : [];
+    // 另外建了一個叫「共用袖套盒」的總包材（名稱就是這五個字）：也放進同一組，折費雪、蛋捲的已折盒增加時，統一扣它的未折盒
+    var gen = mats.filter(function (m) { return String(m.name || '').replace(/\s/g, '') === '共用袖套盒'; });
+    gen = gen.length === 1 ? gen[0] : null;
+    return a && b ? [{ materialIds: [a.id, b.id].concat(gen ? [gen.id] : []), active: true }] : [];
   }
   function poolIds(d, mid) {
     var pools = arr(d, 'materialPools');

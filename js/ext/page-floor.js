@@ -372,8 +372,25 @@
     var mats = X.materials().filter(function (m) { return m && m.status !== 'archived'; });
     var find = function (key) { var hit = mats.filter(function (m) { var n = String(m.name || ''); return n.indexOf('共用袖套盒') >= 0 && n.indexOf(key) >= 0 && !/內襯|隔板|廢雪/.test(n); }); return hit.length === 1 ? hit[0] : null; };
     var a = find('費雪'), b = find('蛋捲');
-    if (a && b) X.ensure('materialPools').push({ id: X.uid('mp'), materialIds: [a.id, b.id], note: '同一個品號的共用袖套盒，費雪、蛋捲共用同一份未折盒', active: true, by: '系統預設', at: Date.now() });
+    var gen = mats.filter(function (m) { return String(m.name || '').replace(/\s/g, '') === '共用袖套盒'; });
+    gen = gen.length === 1 ? gen[0] : null;
+    if (a && b) X.ensure('materialPools').push({ id: X.uid('mp'), materialIds: [a.id, b.id].concat(gen ? [gen.id] : []), note: '共用袖套盒（費雪）、（蛋捲）' + (gen ? '和「共用袖套盒」' : '') + '共用同一份未折盒：折費雪、蛋捲的已折盒增加，就統一扣未折盒', active: true, by: '系統預設', at: Date.now() });
     d.materialPoolsSeeded = true;
+    X.save({ silent: true });
+  }
+  // 已經建好共用的（費雪、蛋捲兩筆），之後才新增「共用袖套盒」總包材：補加進同一組（只補一次，之後想拿掉可以自己編輯）
+  function addGenericToPool() {
+    var d = X.db();
+    if (!d || d.materialPoolsGenericAdded) return;
+    var mats = X.materials().filter(function (m) { return m && m.status !== 'archived'; });
+    var gen = mats.filter(function (m) { return String(m.name || '').replace(/\s/g, '') === '共用袖套盒'; });
+    if (gen.length !== 1) return;
+    var pools = X.ensure('materialPools'), g = gen[0];
+    if (pools.some(function (p) { return isObj(p) && Array.isArray(p.materialIds) && p.materialIds.some(function (x) { return sameId(x, g.id); }); })) { d.materialPoolsGenericAdded = true; X.save({ silent: true }); return; }
+    var pool = pools.find(function (p) { return isObj(p) && Array.isArray(p.materialIds) && p.materialIds.length > 1 && p.active !== false && p.materialIds.some(function (x) { var m = mats.find(function (mm) { return sameId(mm.id, x); }); return m && /共用袖套盒/.test(m.name || '') && /費雪|蛋捲/.test(m.name || ''); }); });
+    if (!pool) return;
+    pool.materialIds.push(g.id); pool.by = X.userName(); pool.at = Date.now();
+    d.materialPoolsGenericAdded = true;
     X.save({ silent: true });
   }
   function poolsCardHtml() {
@@ -383,26 +400,31 @@
       { label: '備註', render: function (p) { return '<span class="small">' + esc(p.note || '') + '</span>'; } },
       { label: '狀態', render: function (p) { return p.active === false ? X.ui.tag('停用', 'muted') : X.ui.tag('啟用', 'ok'); } }
     ];
-    if (admin) cols.push({ label: '', render: function (p) { return '<div class="x-row-actions"><button type="button" class="btn gray" data-act="pl-toggle" data-id="' + esc(p.id) + '">' + (p.active === false ? '啟用' : '停用') + '</button> <button type="button" class="btn red" data-act="pl-del" data-id="' + esc(p.id) + '">刪除</button></div>'; } });
-    return X.ui.card('共用未折盒（兩筆共用同一份）', X.ui.table(cols, pools, { empty: '還沒有設定。' + (admin ? '按「新增共用」選出共用同一份未折盒的包材。' : '') }) +
+    if (admin) cols.push({ label: '', render: function (p) { return '<div class="x-row-actions"><button type="button" class="btn gray" data-act="pl-edit" data-id="' + esc(p.id) + '">編輯</button> <button type="button" class="btn gray" data-act="pl-toggle" data-id="' + esc(p.id) + '">' + (p.active === false ? '啟用' : '停用') + '</button> <button type="button" class="btn red" data-act="pl-del" data-id="' + esc(p.id) + '">刪除</button></div>'; } });
+    return X.ui.card('共用未折盒（兩筆共用同一份）', X.ui.table(cols, pools, { empty: '還沒有設定。' + (admin ? '按「新增共用」選出共用同一份未折盒的包材（可以把另外建的「共用袖套盒」總包材一起放進來）。' : '') }) +
       '<p class="small" style="margin:8px 0 0">同一個實體包材分成幾筆時（例如<b>共用袖套盒（費雪）</b>、<b>共用袖套盒（蛋捲）</b>，品號都是 OPK029），這幾筆共用同一份<b>未折盒</b>：<b>折任何一筆，各筆的未折盒都一起減少</b>；進貨、初始庫存填在任何一筆，都加進同一份（<b>不要兩筆各填一次同樣的數量</b>）。已折盒、使用仍然各算各的。' + (admin ? '' : '只有管理員能改。') + '</p>',
       admin ? '<button type="button" class="btn primary" data-act="pl-new" style="min-height:34px">新增共用</button>' : '');
   }
-  function poolDialog(el) {
+  function poolDialog(el, rec) {
     var mats = X.materials().filter(function (m) { return m && m.status !== 'archived'; });
     var mopts = [{ value: '', label: '（選擇包材）' }].concat(mats.map(function (m) { return { value: m.id, label: (m.code ? m.code + ' ' : '') + (m.name || X.materialLabel(m)) }; }));
-    X.ui.dialog('新增共用未折盒', [
-      { name: 'm1', label: '包材 1', type: 'select', options: mopts, value: '', required: true },
-      { name: 'm2', label: '包材 2', type: 'select', options: mopts, value: '', required: true },
-      { name: 'm3', label: '包材 3（選填）', type: 'select', options: mopts, value: '' },
-      { name: 'note', label: '備註', type: 'text', value: '' }
+    var cur = rec ? (rec.materialIds || []) : [];
+    X.ui.dialog(rec ? '編輯共用未折盒' : '新增共用未折盒', [
+      { name: 'm1', label: '包材 1', type: 'select', options: mopts, value: cur[0] || '', required: true },
+      { name: 'm2', label: '包材 2', type: 'select', options: mopts, value: cur[1] || '', required: true },
+      { name: 'm3', label: '包材 3（選填，例如「共用袖套盒」總包材）', type: 'select', options: mopts, value: cur[2] || '' },
+      { name: 'm4', label: '包材 4（選填）', type: 'select', options: mopts, value: cur[3] || '' },
+      { name: 'note', label: '備註', type: 'text', value: rec ? rec.note || '' : '' }
     ], function (f) {
-      var ids = [f.m1, f.m2, f.m3].filter(Boolean).filter(function (x, i, a) { return a.indexOf(x) === i; });
+      var ids = [f.m1, f.m2, f.m3, f.m4].filter(Boolean).filter(function (x, i, a) { return a.indexOf(x) === i; });
       if (ids.length < 2) { X.toast('請至少選 2 個不同的包材'); return false; }
       var all = X.ensure('materialPools');
-      if (all.some(function (p) { return isObj(p) && Array.isArray(p.materialIds) && p.materialIds.some(function (x) { return ids.some(function (y) { return sameId(x, y); }); }); })) { X.toast('其中有包材已經在別組共用裡了，請先刪除那一組'); return false; }
-      all.push({ id: X.uid('mp'), materialIds: ids, note: f.note || '', active: true, by: X.userName(), at: Date.now() });
-      X.save({ silent: true }); X.toast('已新增共用未折盒'); refreshQuickEntry(el);
+      if (all.some(function (p) { return isObj(p) && (!rec || p.id !== rec.id) && Array.isArray(p.materialIds) && p.materialIds.some(function (x) { return ids.some(function (y) { return sameId(x, y); }); }); })) { X.toast('其中有包材已經在別組共用裡了，請先處理那一組'); return false; }
+      var tgt = rec ? all.find(function (p) { return isObj(p) && p.id === rec.id; }) : null;
+      if (rec && !tgt) { X.toast('找不到這一組，可能已被刪除'); return false; }
+      if (!tgt) { tgt = { id: X.uid('mp'), active: true }; all.push(tgt); }
+      tgt.materialIds = ids; tgt.note = f.note || ''; tgt.by = X.userName(); tgt.at = Date.now();
+      X.save({ silent: true }); X.toast(rec ? '已更新共用未折盒' : '已新增共用未折盒'); refreshQuickEntry(el);
     });
   }
 
@@ -660,7 +682,7 @@
   function renderQuickEntry(el) {
     try { seedFoldHidden(); } catch (e) { console.warn('折盒頁隱藏包材預設建立失敗', e); }
     try { seedLinks(); } catch (e) { console.warn('連動規則預設建立失敗', e); }
-    try { seedPools(); } catch (e) { console.warn('共用未折盒預設建立失敗', e); }
+    try { seedPools(); addGenericToPool(); } catch (e) { console.warn('共用未折盒預設建立失敗', e); }
     var hsNow = cfg.hideable ? hiddenSet() : null;
     var mats = orderedMaterials().filter(function (m) { return !hsNow || !hsNow[String(m.id)]; });
     var sig = mats.map(function (m) { return [m.id, m.code, m.name, m.unit].join('\u0001'); }).join('\u0002');
@@ -1067,7 +1089,8 @@
       }
       else if (act === 'hide-edit') foldHideDialog(el);
       else if (act === 'dept-edit') editDeptsDialog(el);
-      else if (act === 'pl-new') poolDialog(el);
+      else if (act === 'pl-new') poolDialog(el, null);
+      else if (act === 'pl-edit') { var pe = list('materialPools').find(function (x) { return sameId(x.id, a.dataset.id); }); if (pe) poolDialog(el, pe); }
       else if (act === 'pl-toggle') { var pt = list('materialPools').find(function (x) { return sameId(x.id, a.dataset.id); }); if (pt) { pt.active = pt.active === false; pt.by = X.userName(); pt.at = Date.now(); X.save({ silent: true }); X.toast(pt.active === false ? '已停用' : '已啟用'); refreshQuickEntry(el); } }
       else if (act === 'pl-del') {
         var pa = X.ensure('materialPools'), pi = pa.findIndex(function (x) { return isObj(x) && sameId(x.id, a.dataset.id); });
