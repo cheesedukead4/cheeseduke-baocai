@@ -1022,6 +1022,15 @@ function materialLiveInventory(materialId){
 }
 
 
+// 首頁包材庫存「還需折盒」格子：待裝盒－已折盒（最少 0）；比未折盒多的缺口標紅（共用袖套盒的未折盒只在總包材身上，費雪、蛋捲兩筆不顯示缺口）
+function homeFoldHtml(id,live){
+ if(!window.CMSStock||!CMSStock.materialToFold)return '—';
+ const need=CMSStock.materialToFold(id);
+ if(!(need>0))return '0';
+ let h='<b>'+need+'</b>';
+ if(!live.hideUnfolded&&need>live.unfolded+1e-9)h+=' <span class="small" style="color:var(--bad)">缺 '+(Math.round((need-live.unfolded)*100)/100)+'</span>';
+ return h;
+}
 function refreshMaterialInventoryCells(materialId){
  const mats=Array.isArray(db.materials)?db.materials:[];
  const targets=materialId==null?mats:mats.filter(m=>String(m.id)===String(materialId));
@@ -1051,6 +1060,7 @@ function refreshMaterialInventoryCells(materialId){
    setByData('data-home-unfolded-id',m.id,live.hideUnfolded?'—':live.unfolded);
    setByData('data-home-folded-id',m.id,live.folded);
    setByData('data-home-remain-id',m.id,remain);
+   document.querySelectorAll('[data-home-fold-id]').forEach(el=>{if(String(el.getAttribute('data-home-fold-id'))===String(m.id))el.innerHTML=homeFoldHtml(m.id,live);});
 
    const low=window.CMSRules?CMSRules.isLow(remain,safety):remain<safety; // 水位判斷：見「計算規則」
    document.querySelectorAll('[data-home-status-id]').forEach(el=>{
@@ -1134,9 +1144,9 @@ function renderDashboard(){
    return `<tr><td class="sort-action-col">${dragHandle('material',m.id)}</td>
     <td class="code-col">${m.code||''}</td><td class="name-cell">${m.name||''}</td>
     <td data-home-total-id="${m.id}">${stock}</td><td class="linked-stock-cell" data-home-unfolded-id="${m.id}"${live.hideUnfolded?' title="未折盒只算在「共用袖套盒」身上；這一筆折盒會扣它的未折盒"':''}>${live.hideUnfolded?'—':unfolded}</td><td class="linked-stock-cell" data-home-folded-id="${m.id}">${folded}</td><td class="${packed==null?'manual-cell':''}">${packed==null?'—':packed}</td>
-    <td>${demand}</td><td data-home-remain-id="${m.id}" class="${remain<0?'neg':''}">${remain}</td><td>${safety}</td>
+    <td>${demand}</td><td data-home-fold-id="${m.id}" style="white-space:nowrap" title="待裝盒－已折盒（最少 0）：還要從未折盒折出來的數量">${homeFoldHtml(m.id,live)}</td><td data-home-remain-id="${m.id}" class="${remain<0?'neg':''}">${remain}</td><td>${safety}</td>
     <td><span data-home-status-id="${m.id}" class="sheet-status ${low?'bad':'good'}">${low?'不足':'正常'}</span></td>${etaCell(m.id,'material')}</tr>`;
- }).join(''):'<tr><td colspan="12" class="empty">尚無包材資料</td></tr>';
+ }).join(''):'<tr><td colspan="13" class="empty">尚無包材資料</td></tr>';
 
  singleHome.innerHTML=singles.length?singles.map((p,i)=>{
    const demand=(db.campaigns||[]).reduce((sum,c)=>{

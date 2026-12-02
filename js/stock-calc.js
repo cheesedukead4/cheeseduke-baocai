@@ -259,8 +259,23 @@
     return total;
   }
 
+  // 還需折盒＝待裝盒－已折盒（最少 0）：本期上架的禮盒還要裝這麼多，扣掉已經折好的，剩下的要從未折盒折出來。
+  // 共用袖套盒總包材（共用那一組裡名稱是「共用袖套盒」的）＝費雪、蛋捲各自還需折盒的合計（這些會從它的未折盒扣掉）
+  function materialToFoldRaw(mid) { return Math.max(0, round2(materialToPackRaw(mid) - materialRaw(mid).folded)); }
+  function materialToFold(mid) {
+    var d = getDb(), ids = d ? poolIds(d, mid) : null;
+    if (!ids) return materialToFoldRaw(mid);
+    var src = sourceOf(d, ids);
+    if (src && same(src, mid)) {
+      var t = 0;
+      ids.forEach(function (id) { t += materialToFoldRaw(id); });
+      return round2(t);
+    }
+    return materialToFoldRaw(mid);
+  }
+
   root.CMSStock = {
-    material: material,
+    material: material, materialToFold: materialToFold,
     stockByCode: stockByCode, preorderByCode: preorderByCode, giftStock: giftStock, giftIncoming: giftIncoming, giftPreorder: giftPreorder, giftForecast: giftForecast, giftForecastBase: giftForecastBase, giftAutoOn: giftAutoOn, giftAdjustOf: giftAdjustOf,
     giftPackNeed: giftPackNeed, materialPacked: materialPacked, singlePacked: singlePacked, materialToPack: materialToPack
   };
