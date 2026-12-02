@@ -200,6 +200,38 @@
   function has(map, code) { return map && Object.prototype.hasOwnProperty.call(map, code); }
   function stockOf(code) { var o = X.get('hqStock'); return has(o && o.items, code) ? o.items[code] : null; }
 
+  // ---------- 自動同步（入口網站 API，由雲端後端排程；管理員可以按「立即同步」）----------
+  // 雲端後端每 30 分鐘讀 /api/export/daily-summary，把總表的期末現貨、實際揀貨寫進 hqStock（排單 4 週累計訂單量、訂單不在這支 API，仍用書籤）
+  function apiMsg(j) {
+    if (!j) return '';
+    if (j.ok) return '成功：現貨 ' + j.count + ' 個品號（' + j.date + (j.status === 'open' ? '，該日還沒鎖帳' : '') + '）' + (j.warn ? '；' + j.warn : '');
+    return '失敗：' + (j.message || j.error || '不明原因');
+  }
+  function paintApi(box, j, err) {
+    var last = j && j.last, ok = last && last.ok;
+    var kp = err ? X.ui.banner('bad', '讀取自動同步狀態失敗：' + esc(err)) : X.ui.kpis([
+      { label: '金鑰', value: j.hasKey ? '已設定' : '還沒設定', tone: j.hasKey ? 'ok' : 'warn' },
+      { label: '自動排程', value: j.hasTrigger ? '每 30 分鐘' : '還沒建立', tone: j.hasTrigger ? 'ok' : 'warn' },
+      { label: '上次同步', value: last ? X.fmtTime(last.at) : '還沒有', tone: last ? (ok ? 'ok' : 'bad') : 'muted', sub: last ? apiMsg(last) : '' }
+    ]);
+    var setup = (!err && (!j.hasKey || !j.hasTrigger)) ? X.ui.banner('warn', '還沒完成設定：到雲端後端的 Apps Script 專案 → 專案設定 → <b>指令碼屬性</b>，新增 <b>PORTAL_API_KEY</b>（入口網站的 API 金鑰，只放這裡，不要貼到聊天或文件），然後在編輯器執行一次 <b>setupHqSync</b>（會建立每 30 分鐘的排程並立刻同步一次）。') : '';
+    box.innerHTML = X.ui.card('自動同步（入口網站 API）', kp + setup +
+      '<p class="small" style="margin:8px 0 0">自動帶入：<b>現貨</b>（總表期末現貨）、<b>今天實際揀貨</b>。<b>排單的 4 週累計訂單量</b>與<b>實際銷售訂單</b>不在這支 API，仍然用下面的書籤同步；自動同步會保留書籤帶進來的那些資料。總表當天還沒鎖帳時數字是即時的，會隨時間變。</p>',
+      err ? '' : '<button type="button" class="btn primary" data-act="xhq-sync" style="min-height:34px">立即同步現貨</button>');
+  }
+  function loadApi(el, runNow) {
+    var box = el.querySelector('#xhqApi');
+    if (!box || !X.isAdmin() || !root.CMSAuth || !CMSAuth.api) return;
+    box.innerHTML = X.ui.card('自動同步（入口網站 API）', '<p class="small">' + (runNow ? '同步中…' : '讀取狀態中…') + '</p>');
+    CMSAuth.api(runNow ? 'hqSync' : 'hqSyncStatus', {}).then(function (j) {
+      paintApi(box, j, '');
+      if (runNow) {
+        X.toast(j.ran ? (j.ran.ok ? '已同步：' + apiMsg(j.ran) : '同步失敗：' + (j.ran.message || j.ran.error)) : '已更新狀態');
+        if (j.ran && j.ran.ok && root.CMSCloud && CMSCloud.syncNow) CMSCloud.syncNow().then(function () { render(el); }).catch(function () { render(el); });
+      }
+    }).catch(function (e) { paintApi(box, null, e && e.message || String(e)); });
+  }
+
   function render(el) {
     var o = X.get('hqStock'), got = o && o.items && Object.keys(o.items).length, hasOrders = o && o.orders && Object.keys(o.orders).length;
     var prods = (X.products ? X.products() : []).filter(function (p) { return p && p.code; });
@@ -228,14 +260,14 @@
       '<li>打開<a href="https://cheeseduke.flowings.app/bake-console/dashboard" target="_blank" rel="noopener">入口網站的生產駕駛艙</a>並登入，切到「訂單」頁。</li>' +
       '<li>在<b>入口網站的頁面上</b>按書籤列的「同步實際銷售訂單」（<b>不要在這個 App 裡按</b>，在 App 按會出現 HTTP 404）→ 會自動回到這個 App，存好並同步給大家。</li></ol>' +
       '<p class="small" style="margin:8px 0 0">日期用<b>預訂交貨日</b>算在哪一週。入口網站這份只有還沒完成的訂單，出貨過的會從名單消失，所以：名單上有的更新；名單上沒有、預訂交貨日已經到了或過了的保留（視為已出貨）；名單上沒有、預訂交貨日還沒到的刪除（視為取消或改單）。同單號已經在「過去訂單」匯入的不會重複算。業績儀表板的「實際」用這份加上過去訂單。</p>');
-    var html = salesHtml + X.ui.banner('info', '首頁的<b>現貨</b>＝入口網站「總表」的「剩餘庫存 → 現貨」；<b>預購單</b>＝「排單」的 4 週累計訂單量 － 總表「今天實際揀貨」（最少 0）。入口網站要 Google 登入，所以用下面的書籤一鍵帶過來，不用抄數字。');
+    var html = '<div id="xhqApi"></div>' + salesHtml + X.ui.banner('info', '首頁的<b>現貨</b>＝入口網站「總表」的「剩餘庫存 → 現貨」；<b>預購單</b>＝「排單」的 4 週累計訂單量 － 總表「今天實際揀貨」（最少 0）。入口網站要 Google 登入，所以用下面的書籤一鍵帶過來，不用抄數字。');
     html += X.ui.kpis([
       { label: '上次更新', value: got ? X.fmtTime(o.updatedAt) : '還沒同步過', tone: got ? 'ok' : 'warn', sub: got ? (o.updatedBy || '') : '' },
       { label: '總表日期', value: got && o.date ? o.date : '—', tone: 'info' },
       { label: '現貨品號數', value: got ? Object.keys(o.items).length + ' 個' : '0', tone: 'muted' },
       { label: '預購單資料', value: hasOrders ? Object.keys(o.orders).length + ' 個品號' : '還沒有', tone: hasOrders ? 'ok' : 'warn', sub: hasOrders ? '' : '沒有時首頁預購單暫用原本的檔期需求' }
     ]);
-    html += X.ui.card('怎麼同步',
+    html += X.ui.card('書籤同步（備援；排單的 4 週累計訂單量要用這個）',
       '<ol style="margin:0;padding-left:20px;line-height:2">' +
       '<li>第一次：把這顆按鈕<b>拖曳到瀏覽器的書籤列</b>（電腦版 Chrome／Edge 按 Ctrl+Shift+B 可以顯示書籤列）；如果書籤列已經有舊的「同步現貨到包材系統」，請先刪掉：<br>' +
       '<a class="btn primary" id="xhqBm" style="display:inline-block;margin:6px 0;text-decoration:none;cursor:grab">同步現貨與預購單</a></li>' +
@@ -245,6 +277,8 @@
     html += X.ui.card('禮盒（' + gifts.length + ' 項）', tab(gifts));
     html += X.ui.card('單條（' + singles.length + ' 項）', tab(singles));
     el.innerHTML = html;
+    loadApi(el, false);
+    el.onclick = function (e) { var b = e.target && e.target.closest && e.target.closest('[data-act="xhq-sync"]'); if (b) loadApi(el, true); };
     [['#xhqBm', bookmarklet], ['#xhqBm2', ordersBookmarklet]].forEach(function (x) {
       var b = el.querySelector(x[0]);
       if (!b) return;
