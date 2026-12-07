@@ -292,10 +292,10 @@
     var rows = [], merges = [], heights = {};
     var put = function (cells) { rows.push(cells); return rows.length; }; // 回傳這一列的 Excel 列號（1 起算）
     var pad = function (arr) { while (arr.length < 7) arr.push(''); return arr; };
-    put(pad([{ v: '直送門市（代工廠直接出貨到京站、A11）', st: { bold: true, size: 20, align: 'left' } }]));
+    put(pad([{ v: '直送門市（代工廠直接出貨到京站、A11：蛋捲）', st: { bold: true, size: 20, align: 'left' } }]));
     merges.push('A1:G1'); heights[0] = 34;
     var d0 = new Date(), pd = function (n) { return String(n).padStart(2, '0'); };
-    put(pad([{ v: '製表 ' + d0.getFullYear() + '-' + pd(d0.getMonth() + 1) + '-' + pd(d0.getDate()) + '　數量＝業績預估裡京站、A11 兩個單位的預估量（100%）；禮盒＝盒、單條＝條', st: { color: '7F7F7F' } }]));
+    put(pad([{ v: '製表 ' + d0.getFullYear() + '-' + pd(d0.getMonth() + 1) + '-' + pd(d0.getDate()) + '　數量＝業績預估裡京站、A11 兩個單位的預估量（100%），只列蛋捲；禮盒＝盒、單條＝條', st: { color: '7F7F7F' } }]));
     merges.push('A2:G2');
     put([]);
     put([{ v: '品號', st: HD }, { v: '品名', st: HD }, { v: '單位', st: HD }, { v: '京站', st: { bold: true, align: 'center', border: true, fill: 'BDD7EE' } }, { v: 'A11', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } }, { v: '合計', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } }, { v: '換算單條（京站＋A11）', st: HD }]);
@@ -878,14 +878,14 @@
       var t = w.dept === 'jingzhan' ? o.jz : o.a11;
       t[0] += w.est; t[1] += w.orig;
     });
-    var dlist = dkeys.map(function (k) { return dmap[k]; }).sort(function (a, b) {
+    var dlist = dkeys.map(function (k) { return dmap[k]; }).filter(function (o) { return o.r.egg; }).sort(function (a, b) { // 直送台北（京站、A11）只看蛋捲，費雪不列
       return String(a.arr).localeCompare(String(b.arr)) || ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true });
     });
     directExp = dlist;
     var directHtml = (function () {
-      var note = '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。版面和「匯出 Excel」一樣。</p>';
+      var note = '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），<b>只列蛋捲</b>（費雪不經代工廠直送，不列），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。版面和「匯出 Excel」一樣。</p>';
       var btn = dlist.length ? '<button type="button" class="btn gray" data-act="direct-export" style="min-height:34px">匯出 Excel（給代工廠）</button>' : '';
-      if (!dlist.length) return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', X.ui.empty('符合篩選的預估區間，京站、A11 沒有預估量。') + note, btn);
+      if (!dlist.length) return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', X.ui.empty('符合篩選的預估區間，京站、A11 沒有蛋捲的預估量。') + note, btn);
       var dcell = function (v) { return v[0] === v[1] ? (v[0] ? X.fmt(v[0]) : '') : '<b style="color:#c00000">' + X.fmt(v[0]) + '</b><div class="small" style="color:#c00000;white-space:nowrap">原 ' + X.fmt(v[1]) + '</div>'; };
       var groups = [], gi = {};
       dlist.forEach(function (o) { var k = o.arr + '|' + o.g.start; if (!(k in gi)) { gi[k] = groups.length; groups.push({ arr: o.arr, g: o.g, items: [] }); } groups[gi[k]].items.push(o); });
@@ -923,7 +923,7 @@
       var sl = Object.keys(sg).map(function (k) { return sg[k]; }).sort(function (a, b) { return ((X.isEggGift(a.p) ? 1 : 0) - (X.isEggGift(b.p) ? 1 : 0)) || String(a.p.code || '').localeCompare(String(b.p.code || ''), 'zh-TW', { numeric: true }); });
       var t2 = '<p style="margin:16px 0 6px"><b>單條換算合計</b> <span class="small">（京站＋A11，全部到貨日；禮盒依內容物換成條數，加上單賣單條）</span></p><div class="tablewrap" style="overflow-x:auto"><table class="dsheet" style="max-width:520px"><thead><tr><th>單條</th><th>品號</th><th class="jz">京站</th><th class="a11">A11</th><th class="tt">合計</th></tr></thead><tbody>' +
         sl.map(function (e) { var j = Math.round(e.jz * 100) / 100, a2 = Math.round(e.a * 100) / 100; return '<tr><td class="' + (X.isEggGift(e.p) ? 'egg' : 'fee') + '">' + esc(e.p.name || '') + '</td><td>' + esc(e.p.code || '') + '</td><td class="n">' + (j ? X.fmt(j) : '') + '</td><td class="n">' + (a2 ? X.fmt(a2) : '') + '</td><td class="n t"><b>' + X.fmt(j + a2) + '</b></td></tr>'; }).join('') + '</tbody></table></div>';
-      return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', t1 + t2 + note, btn);
+      return X.ui.card('直送門市（代工廠直接出貨到京站、A11：蛋捲）', t1 + t2 + note, btn);
     })();
     drows = drows.filter(function (w) { return (!st.dWeek || w.g.start === st.dWeek) && (!st.dItem || String(w.r.id) === String(st.dItem)) && (!st.dDept || w.dept === st.dDept); });
     drows.sort(function (a, b) { return String(a.arr).localeCompare(String(b.arr)) || ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true }) || (sdepts.indexOf(a.dept) - sdepts.indexOf(b.dept)); });
