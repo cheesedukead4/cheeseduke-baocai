@@ -516,25 +516,36 @@
   function crc32(b) { var c = 0xFFFFFFFF, i; for (i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
   function xmlEsc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function colName(i) { var n = i + 1, o = ''; while (n > 0) { var m = (n - 1) % 26; o = String.fromCharCode(65 + m) + o; n = Math.floor((n - 1) / 26); } return o; }
-  function sheetXml(sh) {
-    var o = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>';
+  function sheetXml(sh, reg) {
+    var o = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0">' + (sh.noFreeze ? '' : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>') + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>';
     if (sh.widths) o += '<cols>' + sh.widths.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols>';
     o += '<sheetData>';
     sh.rows.forEach(function (row, ri) {
-      o += '<row r="' + (ri + 1) + '">';
+      var ht = sh.rowHeights && sh.rowHeights[ri];
+      o += '<row r="' + (ri + 1) + '"' + (ht ? ' ht="' + ht + '" customHeight="1"' : '') + '>';
       row.forEach(function (c, ci) {
         if (c == null || c === '') return;
-        var cell = (typeof c === 'object') ? c : { v: c }, ref = colName(ci) + (ri + 1), sid = cell.s ? (XL_STYLE[cell.s] || 0) : 0, st = sid ? ' s="' + sid + '"' : '';
+        var cell = (typeof c === 'object') ? c : { v: c }, ref = colName(ci) + (ri + 1), sid = cell.st ? styleId(reg, cell.st) : (cell.s ? (XL_STYLE[cell.s] || 0) : 0), st = sid ? ' s="' + sid + '"' : '';
+        if (cell.st && (cell.v == null || cell.v === '') && !cell.f) { o += '<c r="' + ref + '"' + st + '/>'; return; } // 只有底色、框線的空格子
         if (cell.f) o += '<c r="' + ref + '"' + st + '><f>' + xmlEsc(cell.f) + '</f><v>' + (isFinite(cell.v) ? cell.v : 0) + '</v></c>';
         else if (typeof cell.v === 'number') o += '<c r="' + ref + '"' + st + '><v>' + (isFinite(cell.v) ? cell.v : 0) + '</v></c>';
         else o += '<c r="' + ref + '"' + st + ' t="inlineStr"><is><t>' + xmlEsc(cell.v) + '</t></is></c>';
       });
       o += '</row>';
     });
-    return o + '</sheetData></worksheet>';
+    o += '</sheetData>';
+    if (sh.merges && sh.merges.length) o += '<mergeCells count="' + sh.merges.length + '">' + sh.merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>';
+    return o + '</worksheet>';
+  }
+  // 自訂樣式 { bold, size, color, fill, border, align, valign, wrap, numFmt }：登記起來，樣式編號從 10 開始（0～9 是原本固定的樣式）
+  function styleId(reg, spec) {
+    var k = JSON.stringify(spec);
+    if (!(k in reg.map)) { reg.map[k] = 10 + reg.list.length; reg.list.push(spec); }
+    return reg.map[k];
   }
   function buildXlsx(sheets) {
-    var enc = new TextEncoder(), files = [], n = sheets.length, i;
+    var enc = new TextEncoder(), files = [], n = sheets.length, i, reg = { map: {}, list: [] };
+    var sheetXmls = sheets.map(function (sh) { return sheetXml(sh, reg); });
     var head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
     var ct = head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
     for (i = 1; i <= n; i++) ct += '<Override PartName="/xl/worksheets/sheet' + i + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
@@ -545,11 +556,25 @@
     var wbRels = head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map(function (sh, k) { return '<Relationship Id="rId' + (k + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (k + 1) + '.xml"/>'; }).join('') +
       '<Relationship Id="rId' + (n + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
     var xf = function (numFmt, font, fill) { return '<xf numFmtId="' + numFmt + '" fontId="' + font + '" fillId="' + fill + '" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>'; };
-    var styles = head + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts>' +
-      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF275D16"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
-      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10">' + xf(0, 0, 0) + xf(0, 2, 2) + xf(3, 0, 0) + xf(10, 0, 0) + xf(2, 0, 0) + xf(0, 1, 0) + xf(3, 1, 0) + xf(10, 1, 0) + xf(2, 1, 0) + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    var fontsX = '', fillsX = '', fontN = 3, fillN = 3, fontMap = {}, fillMap = {}, xfsX = '';
+    reg.list.forEach(function (sp) {
+      var fk = JSON.stringify([!!sp.bold, sp.size || 11, sp.color || '']), fid = 0, flid = 0;
+      if (sp.bold || sp.size || sp.color) {
+        if (!(fk in fontMap)) { fontMap[fk] = fontN++; fontsX += '<font>' + (sp.bold ? '<b/>' : '') + '<sz val="' + (sp.size || 11) + '"/>' + (sp.color ? '<color rgb="FF' + sp.color + '"/>' : '') + '<name val="Arial"/></font>'; }
+        fid = fontMap[fk];
+      }
+      if (sp.fill) {
+        if (!(sp.fill in fillMap)) { fillMap[sp.fill] = fillN++; fillsX += '<fill><patternFill patternType="solid"><fgColor rgb="FF' + sp.fill + '"/><bgColor indexed="64"/></patternFill></fill>'; }
+        flid = fillMap[sp.fill];
+      }
+      xfsX += '<xf numFmtId="' + (sp.numFmt || 0) + '" fontId="' + fid + '" fillId="' + flid + '" borderId="' + (sp.border ? 1 : 0) + '" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment' + (sp.align ? ' horizontal="' + sp.align + '"' : '') + ' vertical="' + (sp.valign || 'center') + '"' + (sp.wrap ? ' wrapText="1"' : '') + '/></xf>';
+    });
+    var bd = function (c) { return '<border><left style="thin"><color rgb="' + c + '"/></left><right style="thin"><color rgb="' + c + '"/></right><top style="thin"><color rgb="' + c + '"/></top><bottom style="thin"><color rgb="' + c + '"/></bottom><diagonal/></border>'; };
+    var styles = head + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="' + fontN + '"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>' + fontsX + '</fonts>' +
+      '<fills count="' + fillN + '"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF275D16"/><bgColor indexed="64"/></patternFill></fill>' + fillsX + '</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' + bd('FFBFBFBF') + '</borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="' + (10 + reg.list.length) + '">' + xf(0, 0, 0) + xf(0, 2, 2) + xf(3, 0, 0) + xf(10, 0, 0) + xf(2, 0, 0) + xf(0, 1, 0) + xf(3, 1, 0) + xf(10, 1, 0) + xf(2, 1, 0) + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' + xfsX + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
     files.push({ name: '[Content_Types].xml', data: enc.encode(ct) }, { name: '_rels/.rels', data: enc.encode(rels) }, { name: 'xl/workbook.xml', data: enc.encode(wb) }, { name: 'xl/_rels/workbook.xml.rels', data: enc.encode(wbRels) }, { name: 'xl/styles.xml', data: enc.encode(styles) });
-    sheets.forEach(function (sh, k) { files.push({ name: 'xl/worksheets/sheet' + (k + 1) + '.xml', data: enc.encode(sheetXml(sh)) }); });
+    sheets.forEach(function (sh, k) { files.push({ name: 'xl/worksheets/sheet' + (k + 1) + '.xml', data: enc.encode(sheetXmls[k]) }); });
     var parts = [], central = [], offset = 0;
     files.forEach(function (f) {
       var nameB = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;

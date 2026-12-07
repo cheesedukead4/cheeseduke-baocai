@@ -170,17 +170,51 @@
     var sp = el.querySelector('.small'); if (sp && /^已填/.test(sp.textContent)) sp.textContent = '已填 ' + n + ' 個品項';
   }
 
-  // ---------- Excel ----------
+  // ---------- Excel（版面同你原本的 Excel：左邊品號／品名／數量，右邊「需調整」單條表與「包材領取」）----------
   function exportXlsx() {
     if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
-    var r = compute(st.date), H = function (t) { return { v: t, s: 'h' }; }, num = function (v) { return { v: v, s: 'i' }; };
-    var rows = [[{ v: md(st.date) + ' 禮盒換算', s: 'b' }], [], [H('品號'), H('品名'), H('數量')]];
-    inputRows().forEach(function (p) { var q = X.num(dayOf(st.date)[String(p.id)]); if (q > 0) rows.push([p.code || '', p.name || '', num(q)]); });
-    rows.push([], [{ v: '單條需求（需調整）', s: 'b' }], [H('單條'), H('品號'), H('禮盒換算'), H('單賣'), H('總數量')]);
-    r.singles.forEach(function (s) { rows.push([s.p.name || '', s.p.code || '', num(s.gift), num(s.direct), num(s.gift + s.direct)]); });
-    rows.push([], [{ v: '包材領取', s: 'b' }], [H('包材'), H('品號'), H('總數量'), H('單位')]);
-    r.mats.forEach(function (m) { rows.push([m.m.name || X.materialLabel(m.m), m.m.code || '', num(m.qty), m.m.unit || '']); });
-    var blob = X.buildXlsx([{ name: '禮盒換算 ' + md(st.date).replace('/', '-'), widths: [26, 24, 14, 12, 14], rows: rows }]), a = document.createElement('a');
+    var r = compute(st.date), day = dayOf(st.date), prods = X.products().filter(Boolean);
+    var grid = [], put = function (ri, ci, v) { (grid[ri] = grid[ri] || [])[ci] = v; };
+    var C_HDR = { bold: true, align: 'center', border: true }, C_BOX = { border: true }, C_NUM = { border: true, align: 'right' };
+    // 標題（日期）與左邊：所有品項依品號排（禮盒、單條混在一起），數量欄填的盒數
+    put(0, 0, { v: md(st.date), st: { bold: true, size: 26, align: 'center' } });
+    put(1, 0, { v: '品號', st: { bold: true, align: 'center' } }); put(1, 1, { v: '品名', st: { bold: true, align: 'center' } }); put(1, 2, { v: '數量', st: { bold: true, align: 'center' } });
+    var left = prods.filter(function (p) { return !st.listedOnly || p.isListedCurrent === true || X.num(day[String(p.id)]) > 0; }).sort(codeCmp);
+    left.forEach(function (p, i) {
+      var q = X.num(day[String(p.id)]);
+      put(2 + i, 0, p.code || ''); put(2 + i, 1, p.name || '');
+      if (q > 0) put(2 + i, 2, { v: q, st: { align: 'right' } });
+    });
+    // 右上：需調整（單條）：費雪類（紫）在前、蛋捲類（灰）在後；禮盒＝禮盒換算、單條＝單賣、總數量＝兩者相加
+    var sm = {}; r.singles.forEach(function (s) { sm[String(s.p.id)] = s; });
+    var singles = prods.filter(function (p) { return isSingle(p) && (p.isListedCurrent === true || sm[String(p.id)]); }).sort(function (a, b) {
+      return ((X.isEggGift(a) ? 1 : 0) - (X.isEggGift(b) ? 1 : 0)) || codeCmp(a, b);
+    });
+    put(2, 4, { v: '需調整', st: { bold: true, align: 'center', border: true, fill: 'F4B183' } });
+    put(2, 5, { v: '禮盒', st: C_HDR }); put(2, 6, { v: '單條', st: C_HDR }); put(2, 7, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } });
+    var row = 3;
+    singles.forEach(function (p) {
+      var s = sm[String(p.id)] || { gift: 0, direct: 0 }, rr = row + 1;
+      put(row, 4, { v: p.name || '', st: { border: true, fill: X.isEggGift(p) ? 'D9D9D9' : 'B4A7D6' } });
+      put(row, 5, s.gift ? { v: s.gift, st: C_NUM } : { v: '', st: C_BOX });
+      put(row, 6, s.direct ? { v: s.direct, st: C_NUM } : { v: '', st: C_BOX });
+      put(row, 7, { v: s.gift + s.direct, f: 'SUM(F' + rr + ':G' + rr + ')', st: { border: true, align: 'right', bold: true, fill: 'FFE699' } });
+      row++;
+    });
+    // 右下：包材領取（有需求的，加上目前配方裡用到的包材，沒需求的留白）
+    row += 2;
+    put(row, 4, { v: '包材領取', st: { bold: true, align: 'center', border: true, fill: 'A9D08E' } }); put(row, 5, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } });
+    row++;
+    var need = {}; r.mats.forEach(function (m) { need[String(m.m.id)] = m.qty; });
+    var used = {}; X.recipes().forEach(function (rc) { var p = rc && prods.find(function (x) { return String(x.id) === String(rc.productId); }); if (p && (p.isListedCurrent === true || X.num(day[String(p.id)]) > 0)) used[String(rc.materialId)] = true; });
+    X.materials().filter(function (m) { return m && (need[String(m.id)] > 0 || used[String(m.id)]); }).forEach(function (m) {
+      put(row, 4, { v: m.name || X.materialLabel(m), st: C_BOX });
+      put(row, 5, need[String(m.id)] > 0 ? { v: need[String(m.id)], st: { border: true, align: 'right', fill: 'F8CBAD' } } : { v: '', st: { border: true, fill: 'F8CBAD' } });
+      row++;
+    });
+    var nRows = Math.max(grid.length, row), rows = [];
+    for (var i = 0; i < nRows; i++) { var rw = grid[i] || [], out = []; for (var j = 0; j < 8; j++) out.push(rw[j] == null ? '' : rw[j]); rows.push(out); }
+    var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1'], rowHeights: { 0: 42 } }]), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = '禮盒換算_' + st.date + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
