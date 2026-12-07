@@ -9,6 +9,8 @@
  *   自動登記成這一天的「使用」（db.movements，type='use'、auto=true、gcDate＝日期、batchId＝'gc-日期'，標「自動連動」，不能單獨修改或撤銷）；
  *   數量改了、清空了，這些紀錄跟著改、跟著刪。只同步今天以前（含今天）的日期，還沒到的日子不寫（movements 不分日期都會算進庫存）。
  *   內襯、隔板不同步：它們本來就由折盒的連動規則登記使用，同步會重複扣。可以用「同步到使用」開關關掉（db.giftConvLinkOff）。
+ * 「從總表帶入」（2026-12-07）：按一下，雲端後端讀入口網站總表 API（daily-summary）那一天每個品號的數字，
+ *   單條＝總需求量；禮盒＝總需求量－期初現貨（最少 0），填進數量欄。不會直接蓋掉你手填的，有衝突會先問。
  * 資料：db.giftConv = { 'YYYY-MM-DD': { 品項 id: 數量 } }（見 ext-core.js），所有人看到的一樣。
  * 換算只看目前進行中檔期的配方（db.recipes）與單條內容物（db.components）。
  */
@@ -154,11 +156,12 @@
       '<span class="small">已填 ' + cnt + ' 個品項</span>' +
       '<label style="display:inline-flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" id="gcListed"' + (st.listedOnly ? ' checked' : '') + '> <span class="small">只顯示本期上架</span></label>' +
       '<span style="flex:1"></span>' +
+      '<button type="button" class="btn primary" data-act="gc-pull" style="min-height:34px" title="從入口網站總表帶入這一天的數量：單條＝總需求，禮盒＝總需求－期初現貨">從總表帶入</button>' +
       '<button type="button" class="btn gray" data-act="gc-copy" style="min-height:34px" title="把前一天填的數量帶到這一天（這一天要是空的才行）">複製前一天</button>' +
       '<button type="button" class="btn gray" data-act="gc-clear" style="min-height:34px">清空這天</button>' +
-      '<button type="button" class="btn primary" data-act="gc-export" style="min-height:34px">匯出 Excel</button></div>';
+      '<button type="button" class="btn gray" data-act="gc-export" style="min-height:34px">匯出 Excel</button></div>';
     el.innerHTML = bar + '<div style="display:grid;grid-template-columns:minmax(260px,380px) minmax(0,1fr);gap:14px;align-items:start" class="gc-grid">' +
-      '<div>' + X.ui.card(md(st.date) + ' 要裝的數量', inputTable()) + '</div><div id="gcOut">' + outHtml() + '</div></div>' +
+      '<div>' + pullNoteHtml() + X.ui.card(md(st.date) + ' 要裝的數量', inputTable()) + '</div><div id="gcOut">' + outHtml() + '</div></div>' +
       '<p class="small" style="margin:10px 0 0">在左邊填每天要裝的盒數（禮盒），單賣的單條也可以填。右邊自動換算：<b>單條需求</b>＝禮盒數 × 「禮盒資料」的單條內容物（加上直接填的單賣單條）；<b>包材領取</b>＝數量 × 「禮盒資料」的包材配方。換算用目前進行中檔期的配方。填完離開格子就會儲存，大家看到的一樣。</p>';
     var g = el.querySelector('.gc-grid');
     if (g && window.matchMedia && window.matchMedia('(max-width: 760px)').matches) g.style.gridTemplateColumns = '1fr';
@@ -168,6 +171,39 @@
     var o = el.querySelector('#gcOut'); if (o) o.innerHTML = outHtml();
     var n = Object.keys(dayOf(st.date)).filter(function (k) { return X.num(dayOf(st.date)[k]) > 0; }).length;
     var sp = el.querySelector('.small'); if (sp && /^已填/.test(sp.textContent)) sp.textContent = '已填 ' + n + ' 個品項';
+  }
+
+  // ---------- 從總表帶入 ----------
+  var pullNote = null; // { date, text, tone }
+  function pullNoteHtml() { return pullNote && pullNote.date === st.date ? X.ui.banner(pullNote.tone || 'info', pullNote.text) : ''; }
+  function pullFromLedger(el) {
+    if (!window.CMSAuth || !CMSAuth.api) { X.toast('要登入後才能從總表帶入'); return; }
+    var date = st.date;
+    X.toast('從總表讀取 ' + md(date) + ' 中…');
+    CMSAuth.api('hqSummary', { date: date }).then(function (j) {
+      if (date !== st.date) return; // 讀取中換了日期
+      if (!j.rows || !j.rows.length) { pullNote = { date: date, tone: 'warn', text: '總表 ' + esc(md(date)) + ' 沒有資料（還沒開帳、公休，或還沒到這一天）。' }; render(el); bind(el); return; }
+      var byCode = {}, fill = {}, unmatched = [], nS = 0, nG = 0;
+      X.products().forEach(function (p) { if (p && p.code) byCode[String(p.code).trim()] = p; });
+      j.rows.forEach(function (r) {
+        var p = byCode[String(r.c || '').trim()], dem = X.num(r.d), open = X.num(r.o);
+        if (!p) { if (dem > 0) unmatched.push(r.c + (r.n ? ' ' + r.n : '') + '（' + X.fmt(dem) + '）'); return; }
+        var q = Math.round((isSingle(p) ? dem : Math.max(0, dem - open)) * 100) / 100;
+        if (q > 0) { fill[String(p.id)] = q; if (isSingle(p)) nS++; else nG++; }
+      });
+      var cur = dayOf(date), diff = Object.keys(fill).filter(function (id) { return cur[id] != null && X.num(cur[id]) > 0 && X.num(cur[id]) !== fill[id]; });
+      var replace = true;
+      if (diff.length) replace = confirm(diff.length + ' 個品項已經填了和總表不一樣的數量。\n\n按「確定」：用總表的數字取代。\n按「取消」：這些保留你填的，只補還沒填的。');
+      var n = 0;
+      Object.keys(fill).forEach(function (id) {
+        var has = cur[id] != null && X.num(cur[id]) > 0;
+        if (has && !replace) return;
+        setQty(date, id, fill[id]); n++;
+      });
+      pullNote = { date: date, tone: n ? 'ok' : 'info', text: '已從總表帶入 <b>' + n + '</b> 個品項（單條 ' + nS + '、禮盒 ' + nG + '）' + (j.status === 'open' ? '；<b>這一天總表還沒鎖帳，是即時數字，會變</b>' : '') + '。單條＝總需求量，禮盒＝總需求量－期初現貨。' +
+        (unmatched.length ? '<br>總表有需求、但 App 的「禮盒資料／單條資料」找不到<b>同品號</b>的（沒帶入）：' + esc(unmatched.slice(0, 12).join('、')) + (unmatched.length > 12 ? ' 等 ' + unmatched.length + ' 個' : '') : '') };
+      render(el); bind(el);
+    }).catch(function (e) { X.toast('從總表帶入失敗：' + (e && e.message ? e.message : e)); });
   }
 
   // ---------- Excel（版面同你原本的 Excel：左邊品號／品名／數量，右邊「需調整」單條表與「包材領取」）----------
@@ -267,6 +303,7 @@
       else if (a === 'gc-next') { st.date = shift(st.date, 1); render(el); bind(el); }
       else if (a === 'gc-today') { st.date = today(); render(el); bind(el); }
       else if (a === 'gc-export') exportXlsx();
+      else if (a === 'gc-pull') pullFromLedger(el);
       else if (a === 'gc-clear') {
         if (!Object.keys(dayOf(st.date)).length) return;
         if (!confirm('清空 ' + md(st.date) + ' 填的所有數量？')) return;
