@@ -283,6 +283,23 @@
     });
     return { name: '叫貨紀錄', widths: [34, 8, 10, 6, 12, 12, 10, 12, 30], rows: rows };
   }
+  var directExp = []; // 直送門市表目前顯示的列（匯出用）
+  function directExport() {
+    if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
+    if (!directExp.length) { X.toast('目前沒有直送門市的量可以匯出'); return; }
+    var H = function (t) { return { v: t, s: 'h' }; }, num = function (v) { return { v: v, s: 'i' }; };
+    var rows = [[H('到貨日'), H('販售區間'), H('品號'), H('品名'), H('單位'), H('京站'), H('A11'), H('合計'), H('換算單條（京站＋A11）')]];
+    directExp.forEach(function (o) {
+      var tot = o.jz[0] + o.a11[0], u = o.r.single ? '條' : '盒';
+      rows.push([md(o.arr), md(o.g.start) + (o.g.end ? '～' + md(o.g.end) : ''), o.r.p.code || '', o.r.p.name || '', u, num(o.jz[0]), num(o.a11[0]), num(tot),
+        o.r.single || !o.parts.length ? '' : { v: o.parts.map(function (pt) { return (pt.single.name || label(pt.single)) + ' ' + X.fmt(tot * pt.qty) + ' 條'; }).join('\n'), s: 'w' }]);
+    });
+    var blob = X.buildXlsx([{ name: '直送京站A11', widths: [10, 14, 12, 26, 6, 10, 10, 10, 40], rows: rows }]), a = document.createElement('a'), d = new Date(), pad = function (n) { return String(n).padStart(2, '0'); };
+    a.href = URL.createObjectURL(blob);
+    a.download = '直送京站A11_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
   function xpExport(which) {
     if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
     var sheets = [];
@@ -791,6 +808,41 @@
         });
       }
     });
+    // 直送門市：京站、A11 由代工廠直接出貨到門市（不進我們的倉庫）。取業績預估裡這兩個單位的預估量（100%、不打折），照上面的預估期間／到貨日／品項篩選
+    var dmap = {}, dkeys = [];
+    drows.forEach(function (w) {
+      if (w.dept !== 'jingzhan' && w.dept !== 'a11') return;
+      var k = w.arr + '|' + w.r.id, o = dmap[k];
+      if (!o) { o = dmap[k] = { arr: w.arr, g: w.g, r: w.r, parts: (w.r.single || w.r.noComp) ? [] : (c.cv.parts(w.r.p) || []), jz: [0, 0], a11: [0, 0] }; dkeys.push(k); }
+      var t = w.dept === 'jingzhan' ? o.jz : o.a11;
+      t[0] += w.est; t[1] += w.orig;
+    });
+    var dlist = dkeys.map(function (k) { return dmap[k]; }).sort(function (a, b) {
+      return String(a.arr).localeCompare(String(b.arr)) || ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true });
+    });
+    directExp = dlist;
+    var directHtml = (function () {
+      var dcell = function (v) { return v[0] === v[1] ? (v[0] ? X.fmt(v[0]) : '<span class="small">—</span>') : '<b style="color:#c00000">' + X.fmt(v[0]) + '</b><div class="small" style="color:#c00000;white-space:nowrap">原 ' + X.fmt(v[1]) + '</div>'; };
+      var tot = { jz: { box: 0, one: 0 }, a: { box: 0, one: 0 } };
+      dlist.forEach(function (o) { var kind = o.r.single ? 'one' : 'box'; tot.jz[kind] += o.jz[0]; tot.a[kind] += o.a11[0]; });
+      var kp = X.ui.kpis([
+        { label: '京站 直送', value: X.fmt(tot.jz.box) + ' 盒', tone: tot.jz.box || tot.jz.one ? 'info' : 'muted', sub: tot.jz.one ? '另有單條 ' + X.fmt(tot.jz.one) + ' 條' : '' },
+        { label: 'A11 直送', value: X.fmt(tot.a.box) + ' 盒', tone: tot.a.box || tot.a.one ? 'info' : 'muted', sub: tot.a.one ? '另有單條 ' + X.fmt(tot.a.one) + ' 條' : '' },
+        { label: '合計', value: X.fmt(tot.jz.box + tot.a.box) + ' 盒', tone: 'ok', sub: tot.jz.one + tot.a.one ? '單條 ' + X.fmt(tot.jz.one + tot.a.one) + ' 條' : '' }
+      ]);
+      var tbl = dlist.length ? X.ui.table([
+        { label: '到貨日', render: function (o) { return '<b>' + esc(dayText(o.arr)) + '</b>'; } },
+        { label: '販售區間', render: function (o) { return esc(md(o.g.start) + (o.g.end ? '～' + md(o.g.end) : '')); } },
+        { label: '品項', render: function (o) { return '<span style="display:inline-block;min-width:150px;white-space:normal"><b>' + esc(label(o.r.p)) + '</b> <span class="small">' + (o.r.single ? '單條' : (o.r.egg ? '蛋捲' : '費雪')) + '</span></span>'; } },
+        { label: '京站', num: true, render: function (o) { return dcell(o.jz); } },
+        { label: 'A11', num: true, render: function (o) { return dcell(o.a11); } },
+        { label: '合計', num: true, render: function (o) { return '<b>' + X.fmt(o.jz[0] + o.a11[0]) + '</b> <span class="small">' + (o.r.single ? '條' : '盒') + '</span>'; } },
+        { label: '換算單條（京站＋A11）', render: function (o) { return convText({ single: o.r.single, noComp: o.r.noComp, conv: o.parts.map(function (pt) { return { p: pt.single, n: (o.jz[0] + o.a11[0]) * pt.qty }; }) }); } }
+      ], dlist, { empty: '' }) : X.ui.empty('符合篩選的預估區間，京站、A11 沒有預估量。');
+      return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', kp + tbl +
+        '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。</p>',
+        dlist.length ? '<button type="button" class="btn gray" data-act="direct-export" style="min-height:34px">匯出 Excel（給代工廠）</button>' : '');
+    })();
     drows = drows.filter(function (w) { return (!st.dWeek || w.g.start === st.dWeek) && (!st.dItem || String(w.r.id) === String(st.dItem)) && (!st.dDept || w.dept === st.dDept); });
     drows.sort(function (a, b) { return String(a.arr).localeCompare(String(b.arr)) || ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true }) || (sdepts.indexOf(a.dept) - sdepts.indexOf(b.dept)); });
     var dcols = [
@@ -833,7 +885,8 @@
     } catch (e0) { console.warn('叫貨帶入量計算失敗', e0); }
     html += X.ui.card('採購交貨（叫貨、到貨日、口味，單位：條）', poCard() + filterHtml + filterBanner + redLegend + basisChips +
       (pivots || X.ui.empty(filtered || st.item ? '符合篩選的預估區間沒有預估量。' : '「業績預估」頁還沒有填預估量。')) +
-      '<p class="small" style="margin:10px 0 0">每一列是一個到貨日（＝預估區間起往前推一週的星期三，例如 1/4～1/11 → 12/30），「販售區間」是這批貨對應的預估區間。每個口味的預估量＝禮盒依單條內容物換算成條，加上單賣的單條；右邊「實際下定量」是採購實際下訂的條數，直接填（格子裡的淺灰字是預估量，方便照著填；留空＝還沒填），每周小計、最下面的小計會自動加總）；最下面「口味小計」是整個檔期這個口味的合計，「每周小計」是那一週所有口味加起來。<b>顯示數量</b>預設 <b>100%</b>（照預估量），採購可以改選「目標叫貨」，或在「自訂」格子輸入想要的 %（例如 90，進位到整盒）。備註分兩欄：<b>預估量備註</b>（接在預估量後面；自動列出每個禮盒、單支的預估量和總盒數）和<b>實際量備註</b>（在販售區間後面；每個禮盒、單支可以填實際盒數／條數，自動加總，<b>並依每盒內容物回算成各口味的「實際下定量」</b>；也可以另外打字，例如已交貨），填完離開格子就會儲存，大家看到的一樣。上面的篩選（預估期間、到貨日、品項）會一起篩這張表。<b>蛋捲那張的預估量備註會自動填入這一批的禮盒盒數和單支條數</b>（費雪沒有）。<span style="color:var(--muted)">（程式版本 v185）</span>匯出 Excel 前可以用「Excel 匯出內容」選<b>只要預估量、只要實際量，或兩個都要</b>（每張表的「匯出 Excel」也照這個選擇）。</p>' + detail);
+      '<p class="small" style="margin:10px 0 0">每一列是一個到貨日（＝預估區間起往前推一週的星期三，例如 1/4～1/11 → 12/30），「販售區間」是這批貨對應的預估區間。每個口味的預估量＝禮盒依單條內容物換算成條，加上單賣的單條；右邊「實際下定量」是採購實際下訂的條數，直接填（格子裡的淺灰字是預估量，方便照著填；留空＝還沒填），每周小計、最下面的小計會自動加總）；最下面「口味小計」是整個檔期這個口味的合計，「每周小計」是那一週所有口味加起來。<b>顯示數量</b>預設 <b>100%</b>（照預估量），採購可以改選「目標叫貨」，或在「自訂」格子輸入想要的 %（例如 90，進位到整盒）。備註分兩欄：<b>預估量備註</b>（接在預估量後面；自動列出每個禮盒、單支的預估量和總盒數）和<b>實際量備註</b>（在販售區間後面；每個禮盒、單支可以填實際盒數／條數，自動加總，<b>並依每盒內容物回算成各口味的「實際下定量」</b>；也可以另外打字，例如已交貨），填完離開格子就會儲存，大家看到的一樣。上面的篩選（預估期間、到貨日、品項）會一起篩這張表。<b>蛋捲那張的預估量備註會自動填入這一批的禮盒盒數和單支條數</b>（費雪沒有）。<span style="color:var(--muted)">（程式版本 v195）</span>匯出 Excel 前可以用「Excel 匯出內容」選<b>只要預估量、只要實際量，或兩個都要</b>（每張表的「匯出 Excel」也照這個選擇）。</p>' + detail);
+    html += directHtml;
 
 
     // 業績異動（業績預估頁鎖定日期之後的預估量異動；db.forecastChanges，只讀）：採購看這張就知道預估改了多少、要多叫或少叫幾條
@@ -1185,6 +1238,7 @@
       render(el);
       X.toast(nOk ? '已回算 ' + nOk + ' 列的口味實際下定量（淡黃底）' + (nNo ? '；另有 ' + nNo + ' 列的品項沒設單條內容物，沒辦法回算' : '') : (nNo ? NOPARTS_MSG : '沒有已填的品項實際量可以回算'));
     }
+    else if (a === 'direct-export') directExport();
     else if (a === 'xp-export') { render(el); xpExport(b.dataset.v); } // 先重畫一次，匯出才會是剛填完的最新內容（填實際量、備註時畫面只局部更新，不重畫整頁）
     else if (a === 'merge-make') mergeMake(el, b.dataset.v);
     else if (a === 'merge-split') {
