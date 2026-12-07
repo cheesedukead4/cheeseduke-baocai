@@ -5,6 +5,10 @@
  *   1. 單條需求＝每個禮盒數量 × 「禮盒資料」裡的單條內容物（單條資料），再加上直接填的單賣單條 → 禮盒換算、單賣、總數量
  *   2. 包材領取＝每個禮盒（或單條）數量 × 「禮盒資料」裡的包材配方，各包材加總
  * 沒設單條內容物、但名稱和某個單條一樣的禮盒，當 1 盒＝1 條（同「計算規則」的 singlesSameName，關掉就不套用）。
+ * 盒子、袖套的使用會直接聯動到「進貨與使用」的「使用」（2026-12-07）：這一天的「包材領取」裡，類別是盒子的包材（不含內襯、隔板），
+ *   自動登記成這一天的「使用」（db.movements，type='use'、auto=true、gcDate＝日期、batchId＝'gc-日期'，標「自動連動」，不能單獨修改或撤銷）；
+ *   數量改了、清空了，這些紀錄跟著改、跟著刪。只同步今天以前（含今天）的日期，還沒到的日子不寫（movements 不分日期都會算進庫存）。
+ *   內襯、隔板不同步：它們本來就由折盒的連動規則登記使用，同步會重複扣。可以用「同步到使用」開關關掉（db.giftConvLinkOff）。
  * 資料：db.giftConv = { 'YYYY-MM-DD': { 品項 id: 數量 } }（見 ext-core.js），所有人看到的一樣。
  * 換算只看目前進行中檔期的配方（db.recipes）與單條內容物（db.components）。
  */
@@ -31,6 +35,35 @@
     if (!Object.keys(day).length) delete all[date];
     X.save({ silent: true });
   }
+
+  // ---------- 盒子、袖套的使用 → 聯動到「進貨與使用」 ----------
+  function linkOn() { var d = X.db(); return !(d && d.giftConvLinkOff === true); }
+  function linkable(m) { return /盒/.test(String((m && m.category) || '')) && !/內襯|隔板/.test(String((m && m.name) || '')); }
+  function isObj(x) { return x && typeof x === 'object' && !Array.isArray(x); }
+  // 讓這一天的自動「使用」紀錄和換算結果一致；回傳有沒有改動
+  function syncUse(date) {
+    if (!linkOn() || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || date > today()) return false;
+    var movs = X.ensure('movements'), r = compute(date), want = {}, changed = false;
+    r.mats.forEach(function (x) { if (linkable(x.m) && x.qty > 0) want[String(x.m.id)] = x.qty; });
+    for (var i = movs.length - 1; i >= 0; i--) {
+      var rec = movs[i];
+      if (!isObj(rec) || rec.gcDate !== date || rec.voided === true) continue;
+      var k = String(rec.materialId);
+      if (want[k] == null) { movs.splice(i, 1); changed = true; }
+      else {
+        if (X.num(rec.qty) !== want[k]) { rec.qty = want[k]; rec.by = X.userName(); rec.at = Date.now(); changed = true; }
+        delete want[k];
+      }
+    }
+    var at = Date.now(), by = X.userName();
+    Object.keys(want).forEach(function (mid) {
+      movs.push({ id: X.uid('mv'), batchId: 'gc-' + date, at: at, by: by, date: date, materialId: mid, type: 'use', qty: want[mid], note: '禮盒換算 ' + md(date), voided: false, auto: true, gcDate: date });
+      changed = true;
+    });
+    if (changed) X.save({ silent: true });
+    return changed;
+  }
+  function linkedCount(date) { return X.ensure('movements').filter(function (x) { return isObj(x) && x.gcDate === date && x.voided !== true; }).length; }
 
   // ---------- 換算 ----------
   function compute(date) {
@@ -91,7 +124,7 @@
     var r = compute(st.date), warn = '';
     if (r.noComp.length) warn += X.ui.banner('warn', '這些禮盒沒有設定<b>單條內容物</b>，換算不到單條：' + r.noComp.map(function (p) { return esc(p.name); }).join('、') + '。到「禮盒資料」補上。');
     if (r.noRecipe.length) warn += X.ui.banner('warn', '這些禮盒沒有設定<b>包材配方</b>，換算不到包材：' + r.noRecipe.map(function (p) { return esc(p.name); }).join('、') + '。到「禮盒資料」補上。');
-    if (!r.total) return warn + X.ui.card('換算結果', X.ui.empty('左邊填上 ' + md(st.date) + ' 要裝的盒數，這裡就會算出需要的單條與包材。'));
+    if (!r.total) return warn + X.ui.card('換算結果', X.ui.empty('左邊填上 ' + md(st.date) + ' 要裝的盒數，這裡就會算出需要的單條與包材。') + (linkOn() ? '<p class="small" style="margin:8px 0 0">盒子、袖套的使用會直接記到「進貨與使用」的「使用」。</p>' : ''));
     var sTotals = r.singles.reduce(function (t, s) { return { gift: t.gift + s.gift, direct: t.direct + s.direct }; }, { gift: 0, direct: 0 });
     var sTable = r.singles.length ? X.ui.table([
       { label: '單條', render: function (s) { return '<b>' + esc(s.p.name || '') + '</b> <span class="small">' + esc(s.p.code || '') + '</span>'; } },
@@ -99,15 +132,19 @@
       { label: '單賣', num: true, render: function (s) { return s.direct ? X.fmt(s.direct) : '<span class="small">—</span>'; } },
       { label: '總數量', num: true, render: function (s) { return '<b style="background:#ffe08a;padding:1px 8px;border-radius:4px">' + X.fmt(s.gift + s.direct) + '</b>'; } }
     ], r.singles, { empty: '' }) + '<p class="small" style="margin:6px 0 0">合計：禮盒換算 ' + X.fmt(sTotals.gift) + '、單賣 ' + X.fmt(sTotals.direct) + '、總數量 <b>' + X.fmt(sTotals.gift + sTotals.direct) + '</b></p>' : X.ui.empty('沒有單條需求');
+    var future = st.date > today(), on = linkOn();
     var mTable = r.mats.length ? X.ui.table([
       { label: '包材', render: function (m) { return '<b>' + esc(m.m.name || X.materialLabel(m.m)) + '</b>' + (m.m.code ? ' <span class="small">' + esc(m.m.code) + '</span>' : ''); } },
-      { label: '總數量', num: true, render: function (m) { return '<b style="background:#cfe6bf;padding:1px 8px;border-radius:4px">' + X.fmt(m.qty) + '</b> <span class="small">' + esc(m.m.unit || '') + '</span>'; } }
+      { label: '總數量', num: true, render: function (m) { return '<b style="background:#cfe6bf;padding:1px 8px;border-radius:4px">' + X.fmt(m.qty) + '</b> <span class="small">' + esc(m.m.unit || '') + '</span>'; } },
+      { label: '進貨與使用', render: function (m) { return !linkable(m.m) ? '<span class="small" title="內襯、隔板由折盒的連動規則登記使用，這裡不重複記">不同步</span>' : (!on ? X.ui.tag('同步已關', 'muted') : (future ? X.ui.tag('還沒到這天', 'warn') : X.ui.tag('已記成使用', 'ok'))); } }
     ], r.mats, { empty: '' }) : X.ui.empty('沒有包材需求');
-    return warn + X.ui.card('單條需求（需調整）', sTable) + X.ui.card('包材領取', mTable);
+    var linkNote = '<label style="display:flex;gap:6px;align-items:center;margin:8px 0 0"><input type="checkbox" id="gcLink"' + (on ? ' checked' : '') + '> <span class="small"><b>盒子、袖套的使用直接記到「進貨與使用」的「使用」</b>' + (on ? (future ? '（這一天還沒到，到當天開啟這頁才會寫進去）' : '（' + md(st.date) + ' 目前 ' + linkedCount(st.date) + ' 筆自動連動的使用紀錄；改數量會跟著改）') : '（已關閉）') + '</span></label>';
+    return warn + X.ui.card('單條需求（需調整）', sTable) + X.ui.card('包材領取', mTable + linkNote);
   }
 
   function render(el) {
     if (!st.date) st.date = today();
+    try { syncUse(st.date); } catch (e) { console.warn('禮盒換算：同步使用失敗', e); }
     var cnt = Object.keys(dayOf(st.date)).filter(function (k) { return X.num(dayOf(st.date)[k]) > 0; }).length;
     var bar = '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px">' +
       '<button type="button" class="btn gray" data-act="gc-prev" style="min-height:34px">‹ 前一天</button>' +
@@ -154,11 +191,27 @@
       var t = e.target;
       if (!t) return;
       if (t.id === 'gcDate') { if (/^\d{4}-\d{2}-\d{2}$/.test(t.value)) { st.date = t.value; render(el); bind(el); } return; }
+      if (t.id === 'gcLink') {
+        var d0 = X.db();
+        if (!t.checked) {
+          if (!confirm('關閉後，這頁已經記到「進貨與使用」的自動連動使用紀錄會全部移除，之後也不再自動記。要關閉嗎？')) { t.checked = true; return; }
+          var mv = X.ensure('movements'), n0 = 0;
+          for (var i = mv.length - 1; i >= 0; i--) if (isObj(mv[i]) && mv[i].gcDate) { mv.splice(i, 1); n0++; }
+          if (d0) d0.giftConvLinkOff = true;
+          X.save({ silent: true }); X.toast('已關閉同步，移除 ' + n0 + ' 筆自動連動的使用紀錄');
+        } else {
+          if (d0) delete d0.giftConvLinkOff;
+          var n1 = 0; Object.keys(X.ensure('giftConv')).forEach(function (dt) { if (syncUse(dt)) n1++; });
+          X.save({ silent: true }); X.toast('已開啟同步（今天以前有填數量的日子都已記成使用）');
+        }
+        render(el); bind(el); return;
+      }
       if (t.id === 'gcListed') { st.listedOnly = !!t.checked; render(el); bind(el); return; }
       if (t.dataset && t.dataset.qty != null) {
         var raw = String(t.value || '').trim();
         if (raw === '') setQty(st.date, t.dataset.qty, null);
         else setQty(st.date, t.dataset.qty, Math.max(0, Math.round(Number(raw) * 100) / 100) || 0);
+        try { if (syncUse(st.date) && st.date < today()) X.toast('已同步更新 ' + md(st.date) + ' 的使用紀錄'); } catch (e) { console.warn(e); }
         refreshOut(el);
       }
     };
@@ -183,7 +236,7 @@
       else if (a === 'gc-clear') {
         if (!Object.keys(dayOf(st.date)).length) return;
         if (!confirm('清空 ' + md(st.date) + ' 填的所有數量？')) return;
-        var all = X.ensure('giftConv'); delete all[st.date]; X.save({ silent: true }); render(el); bind(el);
+        var all = X.ensure('giftConv'); delete all[st.date]; X.save({ silent: true }); render(el); bind(el); // render 會順便清掉這天的自動使用紀錄
       }
       else if (a === 'gc-copy') {
         var prev = shift(st.date, -1), src = dayOf(prev);
