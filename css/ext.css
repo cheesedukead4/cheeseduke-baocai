@@ -416,3 +416,19 @@ td.eta-td{white-space:nowrap;vertical-align:middle;min-width:132px}
 .eta-table td.q{text-align:right!important;font-weight:700;font-variant-numeric:tabular-nums}
 .eta-table tr.late td{background:#fff1f1}
 .eta-table tfoot td{background:#f6f1e3;font-weight:700}
+
+
+/* 採購叫貨「直送門市」：和匯出的 Excel 一樣的表單版面 */
+.dsheet{border-collapse:collapse;width:100%;font-size:inherit;background:#fff}
+.dsheet th{background:#d9d9d9;color:#222;font-weight:700;text-align:center;padding:6px 10px;border:1px solid #bfbfbf;white-space:nowrap}
+.dsheet th.jz{background:#bdd7ee}.dsheet th.a11{background:#f8cbad}.dsheet th.tt{background:#ffe699}
+.dsheet td{padding:5px 10px;border:1px solid #bfbfbf;vertical-align:middle}
+.dsheet td.c{text-align:center;white-space:nowrap}
+.dsheet td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dsheet td.t{background:#ffe699;font-weight:700}
+.dsheet td.cv{font-size:.92em;line-height:1.5;min-width:150px}
+.dsheet tr.grp td{background:#a9d08e;font-weight:700;padding:6px 10px}
+.dsheet tr.sub td{background:#f2f2f2;font-weight:700;text-align:right}
+.dsheet tr.sub td:first-child{text-align:right}
+.dsheet tr.all td{background:#ffd966;font-weight:700;text-align:right}
+.dsheet td.fee{background:#b4a7d6}.dsheet td.egg{background:#d9d9d9}

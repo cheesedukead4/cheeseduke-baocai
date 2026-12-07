@@ -883,26 +883,47 @@
     });
     directExp = dlist;
     var directHtml = (function () {
-      var dcell = function (v) { return v[0] === v[1] ? (v[0] ? X.fmt(v[0]) : '<span class="small">—</span>') : '<b style="color:#c00000">' + X.fmt(v[0]) + '</b><div class="small" style="color:#c00000;white-space:nowrap">原 ' + X.fmt(v[1]) + '</div>'; };
-      var tot = { jz: { box: 0, one: 0 }, a: { box: 0, one: 0 } };
-      dlist.forEach(function (o) { var kind = o.r.single ? 'one' : 'box'; tot.jz[kind] += o.jz[0]; tot.a[kind] += o.a11[0]; });
-      var kp = X.ui.kpis([
-        { label: '京站 直送', value: X.fmt(tot.jz.box) + ' 盒', tone: tot.jz.box || tot.jz.one ? 'info' : 'muted', sub: tot.jz.one ? '另有單條 ' + X.fmt(tot.jz.one) + ' 條' : '' },
-        { label: 'A11 直送', value: X.fmt(tot.a.box) + ' 盒', tone: tot.a.box || tot.a.one ? 'info' : 'muted', sub: tot.a.one ? '另有單條 ' + X.fmt(tot.a.one) + ' 條' : '' },
-        { label: '合計', value: X.fmt(tot.jz.box + tot.a.box) + ' 盒', tone: 'ok', sub: tot.jz.one + tot.a.one ? '單條 ' + X.fmt(tot.jz.one + tot.a.one) + ' 條' : '' }
-      ]);
-      var tbl = dlist.length ? X.ui.table([
-        { label: '到貨日', render: function (o) { return '<b>' + esc(dayText(o.arr)) + '</b>'; } },
-        { label: '販售區間', render: function (o) { return esc(md(o.g.start) + (o.g.end ? '～' + md(o.g.end) : '')); } },
-        { label: '品項', render: function (o) { return '<span style="display:inline-block;min-width:150px;white-space:normal"><b>' + esc(label(o.r.p)) + '</b> <span class="small">' + (o.r.single ? '單條' : (o.r.egg ? '蛋捲' : '費雪')) + '</span></span>'; } },
-        { label: '京站', num: true, render: function (o) { return dcell(o.jz); } },
-        { label: 'A11', num: true, render: function (o) { return dcell(o.a11); } },
-        { label: '合計', num: true, render: function (o) { return '<b>' + X.fmt(o.jz[0] + o.a11[0]) + '</b> <span class="small">' + (o.r.single ? '條' : '盒') + '</span>'; } },
-        { label: '換算單條（京站＋A11）', render: function (o) { return convText({ single: o.r.single, noComp: o.r.noComp, conv: o.parts.map(function (pt) { return { p: pt.single, n: (o.jz[0] + o.a11[0]) * pt.qty }; }) }); } }
-      ], dlist, { empty: '' }) : X.ui.empty('符合篩選的預估區間，京站、A11 沒有預估量。');
-      return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', kp + tbl +
-        '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。</p>',
-        dlist.length ? '<button type="button" class="btn gray" data-act="direct-export" style="min-height:34px">匯出 Excel（給代工廠）</button>' : '');
+      var note = '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。版面和「匯出 Excel」一樣。</p>';
+      var btn = dlist.length ? '<button type="button" class="btn gray" data-act="direct-export" style="min-height:34px">匯出 Excel（給代工廠）</button>' : '';
+      if (!dlist.length) return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', X.ui.empty('符合篩選的預估區間，京站、A11 沒有預估量。') + note, btn);
+      var dcell = function (v) { return v[0] === v[1] ? (v[0] ? X.fmt(v[0]) : '') : '<b style="color:#c00000">' + X.fmt(v[0]) + '</b><div class="small" style="color:#c00000;white-space:nowrap">原 ' + X.fmt(v[1]) + '</div>'; };
+      var groups = [], gi = {};
+      dlist.forEach(function (o) { var k = o.arr + '|' + o.g.start; if (!(k in gi)) { gi[k] = groups.length; groups.push({ arr: o.arr, g: o.g, items: [] }); } groups[gi[k]].items.push(o); });
+      var body = '', boxT = [], oneT = [];
+      groups.forEach(function (gr) {
+        body += '<tr class="grp"><td colspan="7">' + esc(dayText(gr.arr)) + '　販售區間 ' + esc(md(gr.g.start) + (gr.g.end ? '～' + md(gr.g.end) : '')) + '</td></tr>';
+        ['box', 'one'].forEach(function (kind) {
+          var list = gr.items.filter(function (o) { return (kind === 'one') === !!o.r.single; });
+          if (!list.length) return;
+          var jz = 0, aa = 0;
+          list.forEach(function (o) {
+            var tot = o.jz[0] + o.a11[0];
+            jz += o.jz[0]; aa += o.a11[0];
+            body += '<tr><td>' + esc(o.r.p.code || '') + '</td><td>' + esc(o.r.p.name || '') + '</td><td class="c">' + (o.r.single ? '條' : '盒') + '</td>' +
+              '<td class="n">' + dcell(o.jz) + '</td><td class="n">' + dcell(o.a11) + '</td><td class="n t"><b>' + X.fmt(tot) + '</b></td>' +
+              '<td class="cv">' + ((o.r.single || !o.parts.length) ? '' : o.parts.map(function (pt) { return esc(pt.single.name || label(pt.single)) + ' <b>' + X.fmt(tot * pt.qty) + '</b> 條'; }).join('<br>')) + '</td></tr>';
+          });
+          body += '<tr class="sub"><td colspan="3">小計（' + (kind === 'one' ? '條' : '盒') + '）</td><td class="n">' + X.fmt(jz) + '</td><td class="n">' + X.fmt(aa) + '</td><td class="n">' + X.fmt(jz + aa) + '</td><td></td></tr>';
+          (kind === 'one' ? oneT : boxT).push({ jz: jz, a: aa });
+        });
+      });
+      var sum = function (arr) { return arr.reduce(function (t, x) { return { jz: t.jz + x.jz, a: t.a + x.a }; }, { jz: 0, a: 0 }); };
+      [['總計（盒）', boxT], ['總計（單條，單賣）', oneT]].forEach(function (x) {
+        if (!x[1].length) return;
+        var t = sum(x[1]);
+        body += '<tr class="all"><td colspan="3">' + x[0] + '</td><td class="n">' + X.fmt(t.jz) + '</td><td class="n">' + X.fmt(t.a) + '</td><td class="n">' + X.fmt(t.jz + t.a) + '</td><td></td></tr>';
+      });
+      var t1 = '<div class="tablewrap" style="overflow-x:auto"><table class="dsheet"><thead><tr><th>品號</th><th>品名</th><th>單位</th><th class="jz">京站</th><th class="a11">A11</th><th class="tt">合計</th><th>換算單條（京站＋A11）</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      // 單條換算合計：禮盒依內容物換成條數＋單賣單條，全部到貨日加總
+      var sg = {};
+      dlist.forEach(function (o) {
+        var add = function (p, j, a2) { var k = String(p.id), e = sg[k] || (sg[k] = { p: p, jz: 0, a: 0 }); e.jz += j; e.a += a2; };
+        if (o.r.single) add(o.r.p, o.jz[0], o.a11[0]); else o.parts.forEach(function (pt) { add(pt.single, o.jz[0] * pt.qty, o.a11[0] * pt.qty); });
+      });
+      var sl = Object.keys(sg).map(function (k) { return sg[k]; }).sort(function (a, b) { return ((X.isEggGift(a.p) ? 1 : 0) - (X.isEggGift(b.p) ? 1 : 0)) || String(a.p.code || '').localeCompare(String(b.p.code || ''), 'zh-TW', { numeric: true }); });
+      var t2 = '<p style="margin:16px 0 6px"><b>單條換算合計</b> <span class="small">（京站＋A11，全部到貨日；禮盒依內容物換成條數，加上單賣單條）</span></p><div class="tablewrap" style="overflow-x:auto"><table class="dsheet" style="max-width:520px"><thead><tr><th>單條</th><th>品號</th><th class="jz">京站</th><th class="a11">A11</th><th class="tt">合計</th></tr></thead><tbody>' +
+        sl.map(function (e) { var j = Math.round(e.jz * 100) / 100, a2 = Math.round(e.a * 100) / 100; return '<tr><td class="' + (X.isEggGift(e.p) ? 'egg' : 'fee') + '">' + esc(e.p.name || '') + '</td><td>' + esc(e.p.code || '') + '</td><td class="n">' + (j ? X.fmt(j) : '') + '</td><td class="n">' + (a2 ? X.fmt(a2) : '') + '</td><td class="n t"><b>' + X.fmt(j + a2) + '</b></td></tr>'; }).join('') + '</tbody></table></div>';
+      return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', t1 + t2 + note, btn);
     })();
     drows = drows.filter(function (w) { return (!st.dWeek || w.g.start === st.dWeek) && (!st.dItem || String(w.r.id) === String(st.dItem)) && (!st.dDept || w.dept === st.dDept); });
     drows.sort(function (a, b) { return String(a.arr).localeCompare(String(b.arr)) || ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true }) || (sdepts.indexOf(a.dept) - sdepts.indexOf(b.dept)); });
