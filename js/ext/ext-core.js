@@ -98,6 +98,13 @@
       label: '禮盒換算（每天要裝的數量）', type: 'object',
       fields: { '（日期 YYYY-MM-DD）': '{ 品項 id: 數量 }：這一天要裝的盒數（禮盒）或單賣的單條數；「禮盒換算」頁依單條內容物、包材配方換算出需要的單條與包材' }
     },
+    packCal: {
+      label: '折盒裝盒行事曆', type: 'object',
+      fields: {
+        params: '設定（只存改過的）：{ start 行事曆開始日, hours 每人每天時數, base 先折期間每天至少幾人, p1End 先折期限, ratio 先折比例 %, reserveStart 補折開始日, lookahead 急需往後看幾個工作天, priceFold／pricePack 計件單價, scrap 折盒報廢率 %, err 裝盒錯誤率 %, pctEgg／pctFee 裝盒量＝預估的幾 %, direct 蛋捲扣直送門市, useGiftStock 扣禮盒現貨, packSec { egg10, box8, box5, other } 裝一盒幾秒, mats { 包材 id: { on 要不要折, sec 折一個幾秒, price 計件單價 } }, holidayText 放假日（一行一天） }',
+        days: "{ 'YYYY-MM-DD': { people 人數, hours 每人時數 } }：這一天手動改過的人數、時數（沒有＝用系統建議、預設時數）"
+      }
+    },
     seasonRecipes: {
       label: '各檔期配方', type: 'object',
       fields: { '（檔期 id）': '[{ id, productId, materialId, qty }]：這個檔期的包材配方；進行中檔期的配方是原系統的 recipes（見 js/ext/season-items.js）' }
