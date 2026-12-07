@@ -283,7 +283,7 @@
     });
     return { name: '叫貨紀錄', widths: [34, 8, 10, 6, 12, 12, 10, 12, 30], rows: rows };
   }
-  var directExp = []; // 直送門市表目前顯示的列（匯出用）
+  var directExp = [], directGroups = []; // 直送門市表目前顯示的列（匯出用）；directGroups＝依到貨日（含合併）分好的組
   function directExport() {
     if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
     if (!directExp.length) { X.toast('目前沒有直送門市的量可以匯出'); return; }
@@ -300,12 +300,11 @@
     put([]);
     put([{ v: '品號', st: HD }, { v: '品名', st: HD }, { v: '單位', st: HD }, { v: '京站', st: { bold: true, align: 'center', border: true, fill: 'BDD7EE' } }, { v: 'A11', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } }, { v: '合計', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } }, { v: '換算單條（京站＋A11）', st: HD }]);
     // 依到貨日分組
-    var groups = [], gi = {};
-    directExp.forEach(function (o) { var k = o.arr + '|' + o.g.start; if (!(k in gi)) { gi[k] = groups.length; groups.push({ arr: o.arr, g: o.g, items: [] }); } groups[gi[k]].items.push(o); });
+    var groups = directGroups;
     var boxSub = [], oneSub = []; // 各組小計列（總計用）
     var nStyle = { border: true, align: 'right' }, tStyle = { border: true, align: 'right', bold: true, fill: 'FFE699' };
     groups.forEach(function (gr) {
-      var hr = put(pad([{ v: dayTxt(gr.arr) + '　販售區間 ' + md(gr.g.start) + (gr.g.end ? '～' + md(gr.g.end) : ''), st: { bold: true, border: true, fill: 'A9D08E', align: 'left' } }]));
+      var hr = put(pad([{ v: gr.title + '　販售區間 ' + gr.range, st: { bold: true, border: true, fill: 'A9D08E', align: 'left' } }]));
       merges.push('A' + hr + ':G' + hr);
       ['box', 'one'].forEach(function (kind) {
         var list = gr.items.filter(function (o) { return (kind === 'one') === !!o.r.single; });
@@ -881,17 +880,41 @@
     var dlist = dkeys.map(function (k) { return dmap[k]; }).filter(function (o) { return o.r.egg; }).sort(function (a, b) { // 直送台北（京站、A11）只看蛋捲，費雪不列
       return String(a.arr).localeCompare(String(b.arr)) || ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true });
     });
-    directExp = dlist;
+    // 蛋捲交貨表若有把幾個到貨日「合併成一列」（只合併顯示），這裡也照同樣的合併：併成一組、同品項數量加總、到貨日用合併後那一天
+    var wkGroup = {};
+    (st.merged.egg || []).forEach(function (g0) {
+      var g = (g0 || []).slice().sort();
+      if (g.length < 2 || !g.some(function (x) { return dlist.some(function (o) { return o.g.start === x; }); })) return; // 這組裡至少有一個到貨日有京站、A11 的量才併
+      g.forEach(function (x) { wkGroup[x] = g; }); // 沒有京站、A11 量的到貨日（例如 12/16）也列進「合併：」，才看得出是哪幾天併在一起
+    });
+    var endOf = function (x) { var w = all.weekList.find(function (y) { return y.start === x; }); return w ? w.end : ''; };
+    var dgroups = [], dgi = {}, dflat = [];
+    dlist.forEach(function (o) {
+      var mg = wkGroup[o.g.start], gk = mg ? 'm|' + mg[0] : 'w|' + o.g.start, gr = dgi[gk];
+      if (!gr) { gr = dgi[gk] = { merged: !!mg, g0: mg ? mg[0] : o.g.start, starts: mg ? mg.slice() : [o.g.start], ends: {}, map: {}, items: [] }; dgroups.push(gr); }
+      gr.ends[o.g.start] = o.g.end;
+      var it = gr.map[o.r.id];
+      if (!it) { it = gr.map[o.r.id] = { r: o.r, parts: o.parts, jz: [0, 0], a11: [0, 0] }; gr.items.push(it); }
+      it.jz[0] += o.jz[0]; it.jz[1] += o.jz[1]; it.a11[0] += o.a11[0]; it.a11[1] += o.a11[1];
+    });
+    dgroups.forEach(function (gr) {
+      var eff = gr.merged ? (noteOf('mdegg', gr.g0) || arrivalOf(gr.g0)) : arrivalOf(gr.g0);
+      gr.date = eff;
+      gr.title = dayText(eff) + (gr.merged ? '（合併：' + gr.starts.map(function (x) { return dayText(arrivalOf(x)); }).join('＋') + '）' : '');
+      gr.range = gr.starts.map(function (x) { var e = gr.ends[x] || endOf(x); return md(x) + (e ? '～' + md(e) : ''); }).join('＋');
+      gr.items.sort(function (a, b) { return ((a.r.single ? 1 : 0) - (b.r.single ? 1 : 0)) || String(a.r.p.code || '').localeCompare(String(b.r.p.code || ''), 'zh-TW', { numeric: true }); });
+      gr.items.forEach(function (it) { dflat.push(it); });
+    });
+    dgroups.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+    directExp = dflat; directGroups = dgroups;
     var directHtml = (function () {
-      var note = '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），<b>只列蛋捲</b>（費雪不經代工廠直送，不列），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。版面和「匯出 Excel」一樣。</p>';
+      var note = '<p class="small" style="margin:8px 0 0">京站、A11 由代工廠<b>直接寄到門市</b>，這裡列出要直送的量：取「業績預估」裡<b>京站、A11</b> 兩個單位的預估量（100%，不打折），<b>只列蛋捲</b>（費雪不經代工廠直送，不列），到貨日與販售區間的算法同上面的交貨表，並照上面的篩選（預估期間、到貨日、品項）。單位：禮盒＝盒、單條＝條。<b style="color:#c00000">紅字</b>＝鎖定日期後業績異動改過的量（下面小字是原本的量）。這張只是列出數量，<b>不會從上面「採購交貨」的預估量扣掉</b>。版面和「匯出 Excel」一樣。<b>上面蛋捲交貨表有「合併成一列」的到貨日，這裡也併成一組</b>（數量加總，到貨日用合併後那一天，括號裡寫併了哪幾天）。</p>';
       var btn = dlist.length ? '<button type="button" class="btn gray" data-act="direct-export" style="min-height:34px">匯出 Excel（給代工廠）</button>' : '';
       if (!dlist.length) return X.ui.card('直送門市（代工廠直接出貨到京站、A11）', X.ui.empty('符合篩選的預估區間，京站、A11 沒有蛋捲的預估量。') + note, btn);
       var dcell = function (v) { return v[0] === v[1] ? (v[0] ? X.fmt(v[0]) : '') : '<b style="color:#c00000">' + X.fmt(v[0]) + '</b><div class="small" style="color:#c00000;white-space:nowrap">原 ' + X.fmt(v[1]) + '</div>'; };
-      var groups = [], gi = {};
-      dlist.forEach(function (o) { var k = o.arr + '|' + o.g.start; if (!(k in gi)) { gi[k] = groups.length; groups.push({ arr: o.arr, g: o.g, items: [] }); } groups[gi[k]].items.push(o); });
       var body = '', boxT = [], oneT = [];
-      groups.forEach(function (gr) {
-        body += '<tr class="grp"><td colspan="7">' + esc(dayText(gr.arr)) + '　販售區間 ' + esc(md(gr.g.start) + (gr.g.end ? '～' + md(gr.g.end) : '')) + '</td></tr>';
+      dgroups.forEach(function (gr) {
+        body += '<tr class="grp"><td colspan="7">' + esc(gr.title) + '　販售區間 ' + esc(gr.range) + '</td></tr>';
         ['box', 'one'].forEach(function (kind) {
           var list = gr.items.filter(function (o) { return (kind === 'one') === !!o.r.single; });
           if (!list.length) return;
