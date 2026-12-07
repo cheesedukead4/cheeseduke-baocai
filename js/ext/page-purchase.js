@@ -287,16 +287,77 @@
   function directExport() {
     if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
     if (!directExp.length) { X.toast('目前沒有直送門市的量可以匯出'); return; }
-    var H = function (t) { return { v: t, s: 'h' }; }, num = function (v) { return { v: v, s: 'i' }; };
-    var rows = [[H('到貨日'), H('販售區間'), H('品號'), H('品名'), H('單位'), H('京站'), H('A11'), H('合計'), H('換算單條（京站＋A11）')]];
-    directExp.forEach(function (o) {
-      var tot = o.jz[0] + o.a11[0], u = o.r.single ? '條' : '盒';
-      rows.push([md(o.arr), md(o.g.start) + (o.g.end ? '～' + md(o.g.end) : ''), o.r.p.code || '', o.r.p.name || '', u, num(o.jz[0]), num(o.a11[0]), num(tot),
-        o.r.single || !o.parts.length ? '' : { v: o.parts.map(function (pt) { return (pt.single.name || label(pt.single)) + ' ' + X.fmt(tot * pt.qty) + ' 條'; }).join('\n'), s: 'w' }]);
+    var WD = ['日', '一', '二', '三', '四', '五', '六'], dayTxt = function (d) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d || '')); return m ? md(d) + '(' + WD[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()] + ')' : ''; };
+    var HD = { bold: true, align: 'center', border: true, fill: 'D9D9D9' };
+    var rows = [], merges = [], heights = {};
+    var put = function (cells) { rows.push(cells); return rows.length; }; // 回傳這一列的 Excel 列號（1 起算）
+    var pad = function (arr) { while (arr.length < 7) arr.push(''); return arr; };
+    put(pad([{ v: '直送門市（代工廠直接出貨到京站、A11）', st: { bold: true, size: 20, align: 'left' } }]));
+    merges.push('A1:G1'); heights[0] = 34;
+    var d0 = new Date(), pd = function (n) { return String(n).padStart(2, '0'); };
+    put(pad([{ v: '製表 ' + d0.getFullYear() + '-' + pd(d0.getMonth() + 1) + '-' + pd(d0.getDate()) + '　數量＝業績預估裡京站、A11 兩個單位的預估量（100%）；禮盒＝盒、單條＝條', st: { color: '7F7F7F' } }]));
+    merges.push('A2:G2');
+    put([]);
+    put([{ v: '品號', st: HD }, { v: '品名', st: HD }, { v: '單位', st: HD }, { v: '京站', st: { bold: true, align: 'center', border: true, fill: 'BDD7EE' } }, { v: 'A11', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } }, { v: '合計', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } }, { v: '換算單條（京站＋A11）', st: HD }]);
+    // 依到貨日分組
+    var groups = [], gi = {};
+    directExp.forEach(function (o) { var k = o.arr + '|' + o.g.start; if (!(k in gi)) { gi[k] = groups.length; groups.push({ arr: o.arr, g: o.g, items: [] }); } groups[gi[k]].items.push(o); });
+    var boxSub = [], oneSub = []; // 各組小計列（總計用）
+    var nStyle = { border: true, align: 'right' }, tStyle = { border: true, align: 'right', bold: true, fill: 'FFE699' };
+    groups.forEach(function (gr) {
+      var hr = put(pad([{ v: dayTxt(gr.arr) + '　販售區間 ' + md(gr.g.start) + (gr.g.end ? '～' + md(gr.g.end) : ''), st: { bold: true, border: true, fill: 'A9D08E', align: 'left' } }]));
+      merges.push('A' + hr + ':G' + hr);
+      ['box', 'one'].forEach(function (kind) {
+        var list = gr.items.filter(function (o) { return (kind === 'one') === !!o.r.single; });
+        if (!list.length) return;
+        var first = rows.length + 1, jz = 0, aa = 0;
+        list.forEach(function (o) {
+          var rr = rows.length + 1, tot = o.jz[0] + o.a11[0], conv = (o.r.single || !o.parts.length) ? '' : o.parts.map(function (pt) { return (pt.single.name || label(pt.single)) + ' ' + X.fmt(tot * pt.qty) + ' 條'; }).join('\n');
+          jz += o.jz[0]; aa += o.a11[0];
+          put([{ v: o.r.p.code || '', st: { border: true } }, { v: o.r.p.name || '', st: { border: true } }, { v: o.r.single ? '條' : '盒', st: { border: true, align: 'center' } },
+            o.jz[0] ? { v: o.jz[0], st: nStyle } : { v: '', st: { border: true } }, o.a11[0] ? { v: o.a11[0], st: nStyle } : { v: '', st: { border: true } },
+            { v: tot, f: 'SUM(D' + rr + ':E' + rr + ')', st: tStyle }, { v: conv, st: { border: true, wrap: true, valign: 'top' } }]);
+          var lines = conv ? conv.split('\n').length : 1; if (lines > 1) heights[rows.length - 1] = 15 * lines + 2;
+        });
+        var last = rows.length, sr = rows.length + 1, sub = { bold: true, border: true, align: 'right', fill: 'F2F2F2' };
+        put([{ v: '小計（' + (kind === 'one' ? '條' : '盒') + '）', st: { bold: true, border: true, fill: 'F2F2F2', align: 'right' } }, { v: '', st: { border: true, fill: 'F2F2F2' } }, { v: '', st: { border: true, fill: 'F2F2F2' } },
+          { v: jz, f: 'SUM(D' + first + ':D' + last + ')', st: sub }, { v: aa, f: 'SUM(E' + first + ':E' + last + ')', st: sub }, { v: jz + aa, f: 'SUM(F' + first + ':F' + last + ')', st: sub }, { v: '', st: { border: true, fill: 'F2F2F2' } }]);
+        (kind === 'one' ? oneSub : boxSub).push({ row: sr, jz: jz, a: aa });
+      });
+      put([]);
     });
-    var blob = X.buildXlsx([{ name: '直送京站A11', widths: [10, 14, 12, 26, 6, 10, 10, 10, 40], rows: rows }]), a = document.createElement('a'), d = new Date(), pad = function (n) { return String(n).padStart(2, '0'); };
+    // 總計
+    var addTot = function (title, subs) {
+      if (!subs.length) return;
+      var rr = rows.length + 1, ref = function (col) { return subs.map(function (x) { return col + x.row; }).join('+'); };
+      var jz = subs.reduce(function (t, x) { return t + x.jz; }, 0), aa = subs.reduce(function (t, x) { return t + x.a; }, 0), st2 = { bold: true, border: true, align: 'right', fill: 'FFD966' };
+      put([{ v: title, st: { bold: true, border: true, fill: 'FFD966', align: 'right' } }, { v: '', st: { border: true, fill: 'FFD966' } }, { v: '', st: { border: true, fill: 'FFD966' } },
+        { v: jz, f: ref('D'), st: st2 }, { v: aa, f: ref('E'), st: st2 }, { v: jz + aa, f: ref('F'), st: st2 }, { v: '', st: { border: true, fill: 'FFD966' } }]);
+    };
+    addTot('總計（盒）', boxSub); addTot('總計（單條，單賣）', oneSub);
+
+    // 第二張：單條換算合計（禮盒依內容物換成條數，加上單賣單條）
+    var sg = {};
+    directExp.forEach(function (o) {
+      var add = function (p, j, a2) { var k = String(p.id), e = sg[k] || (sg[k] = { p: p, jz: 0, a: 0 }); e.jz += j; e.a += a2; };
+      if (o.r.single) add(o.r.p, o.jz[0], o.a11[0]);
+      else o.parts.forEach(function (pt) { add(pt.single, o.jz[0] * pt.qty, o.a11[0] * pt.qty); });
+    });
+    var slist = Object.keys(sg).map(function (k) { return sg[k]; }).sort(function (a, b) {
+      return ((X.isEggGift(a.p) ? 1 : 0) - (X.isEggGift(b.p) ? 1 : 0)) || String(a.p.code || '').localeCompare(String(b.p.code || ''), 'zh-TW', { numeric: true });
+    });
+    var srows = [[{ v: '單條換算合計（京站＋A11，全部到貨日）', st: { bold: true, size: 16, align: 'left' } }, '', '', '', ''], [], [{ v: '單條', st: HD }, { v: '品號', st: HD }, { v: '京站', st: { bold: true, align: 'center', border: true, fill: 'BDD7EE' } }, { v: 'A11', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } }, { v: '合計', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } }]];
+    slist.forEach(function (e, i) {
+      var rr = srows.length + 1, r2 = Math.round(e.jz * 100) / 100, a2 = Math.round(e.a * 100) / 100;
+      srows.push([{ v: e.p.name || '', st: { border: true, fill: X.isEggGift(e.p) ? 'D9D9D9' : 'B4A7D6' } }, { v: e.p.code || '', st: { border: true } },
+        r2 ? { v: r2, st: nStyle } : { v: '', st: { border: true } }, a2 ? { v: a2, st: nStyle } : { v: '', st: { border: true } }, { v: r2 + a2, f: 'SUM(C' + rr + ':D' + rr + ')', st: tStyle }]);
+    });
+    var blob = X.buildXlsx([
+      { name: '直送京站A11', widths: [14, 28, 7, 11, 11, 11, 38], rows: rows, noFreeze: true, merges: merges, rowHeights: heights },
+      { name: '單條換算合計', widths: [24, 14, 12, 12, 12], rows: srows, noFreeze: true, merges: ['A1:E1'], rowHeights: { 0: 28 } }
+    ]), a = document.createElement('a'), d = new Date(), pad2 = function (n) { return String(n).padStart(2, '0'); };
     a.href = URL.createObjectURL(blob);
-    a.download = '直送京站A11_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.xlsx';
+    a.download = '直送京站A11_' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
   }
