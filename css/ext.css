@@ -493,3 +493,26 @@ input.pc-fixed{background:var(--cd-gold-soft);border:2px solid var(--cd-green)}
 .pc-hol-text{width:100%;max-width:420px;border:1px solid var(--cd-green-mid);border-radius:8px;padding:8px 10px;font:inherit;font-size:15px}
 .pc-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .pc-sum td{background:var(--surface-2,#F2E9D0)}
+
+
+/* 折盒裝盒行事曆：目前進度、每天實際 */
+.pc-prog{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:0 0 12px}
+.pc-pt{font-size:15px;margin:0 0 4px}.pc-pt b{font-size:22px;color:var(--cd-green,#0F3F25)}.pc-pt small{color:var(--text-2,#5B4C37)}
+.pc-bar{height:10px;background:#E8E0CC;border-radius:6px;overflow:hidden;min-width:90px}
+.pc-bar i{display:block;height:100%;background:#2e7d32;border-radius:6px}
+.pc-bar.pc-bar-f i{background:#0F3F25}.pc-bar.pc-bar-p i{background:#C9A050}
+td .pc-bar{display:inline-block;width:110px;vertical-align:middle;margin-right:6px}
+.pc-ok{color:#2e7d32;font-weight:700}
+.pc-acwrap{max-height:62vh;overflow:auto}
+.pc-act{border-collapse:collapse;min-width:100%}
+.pc-act th{position:sticky;top:0;z-index:1;background:#0F3F25;color:#F5EDD8;padding:5px 8px;border:1px solid #1d5a38;white-space:nowrap}
+.pc-act thead tr:nth-child(2) th{top:31px}
+.pc-act td{padding:3px 6px;border:1px solid var(--line,#e3e7ef);vertical-align:top}
+.pc-act td.pc-adate{white-space:nowrap;background:#faf6ea}
+.pc-act input{width:78px;text-align:right;padding:3px 5px;border:1px solid #cfd8c8;border-radius:6px;font:inherit;background:#fffbe9}
+.pc-act .pc-plan{font-size:11px;color:var(--text-2,#5B4C37);text-align:right;margin-top:1px}
+.pc-act tr.pc-today td.pc-adate{background:#ffe9a8}
+.pc-act tr.pc-sum td{background:#f2e9d0}
+.pc-addrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.pc-addrow input{padding:4px 6px;border:1px solid var(--line-strong,#cfd8c8);border-radius:6px;font:inherit}
+.pc-act-ln{margin-top:4px;font-size:12.5px;font-weight:700;color:#0F3F25;background:#E4ECDD;border-radius:4px;padding:1px 6px;white-space:nowrap}

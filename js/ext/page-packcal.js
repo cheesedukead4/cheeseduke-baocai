@@ -19,6 +19,10 @@
  *   有缺盒、折不完就從缺的那天往前、優先補折日加人；最後把用不到的人數扣掉）。改過的天（金框）固定不動，清空就改回建議。
  * 資料：db.packCal（見 ext-core.js）＝ { params: 參數, days: { 'YYYY-MM-DD': { people, hours } } }，所有人看到的一樣；
  *   只寫 packCal，不影響庫存、叫貨等其他計算。
+ * 實際折盒量、實際裝盒量（2026-12-08）：每天可以填「實際折了幾個（每種盒子）」「實際裝了幾盒（每種禮盒）」，
+ *   存在 db.packCal.actual = { 'YYYY-MM-DD': { fold: { 包材 id: 個數 }, pack: { 禮盒種類: 盒數 } } }（所有人看到的一樣）。
+ *   「目前進度」＝實際累計 ÷ 全檔期要用的量（所有週的預估禮盒 × 配方，不管日子過了沒；進度只計這裡填的實際，和折盒頁登記的庫存分開）；
+ *   計件資料多了實際數量、實際金額。實際量只是記錄，不會改變排程，也不改庫存。
  * 「列印一頁版」：開新視窗，A4 橫式一頁看懂的行事曆（可存成 PDF）。
  */
 (function (X) {
@@ -70,6 +74,15 @@
     out.mats = isObj(p.mats) ? p.mats : {};
     return out;
   }
+  // 實際折盒量、實際裝盒量：db.packCal.actual
+  function actStore() { var o = store().actual; return isObj(o) ? o : {}; }
+  function actVal(d, kind, key) { var x = actStore()[d]; x = isObj(x) && isObj(x[kind]) ? x[kind] : null; return x && x[key] != null && x[key] !== '' ? num(x[key]) : null; }
+  function actSum(kind) {
+    var out = {};
+    Object.keys(actStore()).forEach(function (d) { var x = actStore()[d]; x = isObj(x) && isObj(x[kind]) ? x[kind] : null; if (x) Object.keys(x).forEach(function (k) { out[k] = (out[k] || 0) + num(x[k]); }); });
+    return out;
+  }
+  function actDayTotal(d, kind) { var x = actStore()[d], t = 0; x = isObj(x) && isObj(x[kind]) ? x[kind] : null; if (x) Object.keys(x).forEach(function (k) { t += num(x[k]); }); return t; }
   function dayOverride(date) { var d = isObj(store().days) ? store().days[date] : null; return isObj(d) ? d : {}; }
 
   // 預設要折的盒子：類別有「盒」的包材（沒有類別就看名稱有沒有盒、蓋）；不含內襯、隔板、袖套（不是袖套盒，倉管用），
@@ -274,6 +287,11 @@
     }
     items = items.filter(function (it) { return it.qty > 0; });
     var res = { p: p, start: start, hol: hol, today: today, src: src, items: items, stockUsed: stockUsed, dates: [] };
+    // 全檔期（含已經過去的週）要裝幾盒、每種盒子要用幾個：進度的目標
+    var allPack = {}, allNeed = {};
+    src.entries.forEach(function (e) { var g = src.gifts[e.pid]; allPack[g.grp] = (allPack[g.grp] || 0) + e.qty; g.mats.forEach(function (x) { allNeed[x.mid] = (allNeed[x.mid] || 0) + e.qty * x.qty; }); });
+    res.allPack = allPack; res.allNeed = allNeed;
+    res.mats = []; res.idx = {}; res.packG = {}; res.groups = []; // 沒有排程時的預設（下面有排程會覆蓋）
     if (!items.length) return res;
     var end = items.reduce(function (a, it) { var l = it.win[it.win.length - 1]; return l > a ? l : a; }, start);
     var dates = [];
@@ -369,11 +387,83 @@
   }
 
   // ---------- 畫面 ----------
-  var view = { open: false };
+  var view = { open: false, extra: [] };
   function chips(list, cls) { return list.map(function (c) { return '<span class="pc-chip ' + cls + '" title="' + esc(c.title || c.name) + '">' + esc(c.name) + ' <b>' + fmt(c.q) + '</b></span>'; }).join(''); }
   function dayFolds(R, i) { var out = []; R.mats.forEach(function (m, k) { var q = R.sim.days[i].fold[k]; if (q > 0) out.push({ name: m.short, title: m.name, q: q }); }); return out; }
   function dayPacks(R, i) { var out = []; R.groups.forEach(function (g) { var q = R.packG[g][i]; if (q > 0) out.push({ name: GROUP_SHORT[g], title: GROUP_LABEL[g], q: q }); }); return out; }
   function phaseOf(R, i) { return R.S.reserve[i] ? '補折' : (R.S.p1[i] ? '先折' : ''); }
+
+  // ---------- 目前進度、每天實際 ----------
+  function pctOf(done, target) { return target > 0 ? Math.min(100, Math.round(done / target * 100)) : (done > 0 ? 100 : 0); }
+  function barHtml(pct, cls) { return '<div class="pc-bar ' + (cls || '') + '" title="' + pct + '%"><i style="width:' + pct + '%"></i></div>'; }
+  function progressData(R) {
+    var A = actSum('fold'), P = actSum('pack'), need = R.allNeed || {}, pack = R.allPack || {}, ids = Object.keys(need), ord = (R.mats || []).map(function (m) { return m.id; });
+    Object.keys(A).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    ids.sort(function (a, b) { var ia = ord.indexOf(a), ib = ord.indexOf(b); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
+    var d = { mats: [], groups: [], tf: 0, df: 0, tp: 0, dp: 0 };
+    ids.forEach(function (id) {
+      var m = R.src.matById[id], tgt = Math.ceil(num(need[id]) - 1e-9), done = num(A[id]), st = X.materialStock(id) || {};
+      d.mats.push({ id: id, m: m, name: m ? m.name : id, short: m ? shortName(m) : id, target: tgt, done: done, left: Math.max(0, tgt - done), pct: pctOf(done, tgt), stockFolded: num(st.folded) });
+      d.tf += tgt; d.df += Math.min(done, tgt || done);
+    });
+    GROUPS.forEach(function (g) {
+      var tgt = Math.round(num(pack[g])), done = num(P[g]);
+      if (!(tgt > 0) && !(done > 0)) return;
+      d.groups.push({ g: g, target: tgt, done: done, left: Math.max(0, tgt - done), pct: pctOf(done, tgt) });
+      d.tp += tgt; d.dp += Math.min(done, tgt || done);
+    });
+    d.foldPct = pctOf(d.df, d.tf); d.packPct = pctOf(d.dp, d.tp);
+    return d;
+  }
+  function progressCard(R) {
+    var pd = progressData(R);
+    if (!pd.mats.length && !pd.groups.length) return '';
+    var mrows = pd.mats.map(function (m) {
+      return '<tr><td>' + esc(m.m ? X.materialLabel(m.m) : m.name) + '</td><td class="num">' + fmt(m.target) + '</td><td class="num"><b>' + fmt(m.done) + '</b></td><td style="min-width:150px">' + barHtml(m.pct, 'pc-bar-f') + '<small>' + m.pct + '%</small></td><td class="num">' + (m.left > 0 ? '<b>' + fmt(m.left) + '</b>' : '<span class="pc-ok">完成</span>') + '</td><td class="num small">' + fmt(m.stockFolded) + '</td></tr>';
+    }).join('');
+    var grows = pd.groups.map(function (g) {
+      return '<tr><td>' + esc(GROUP_LABEL[g.g]) + '</td><td class="num">' + fmt(g.target) + '</td><td class="num"><b>' + fmt(g.done) + '</b></td><td style="min-width:150px">' + barHtml(g.pct, 'pc-bar-p') + '<small>' + g.pct + '%</small></td><td class="num">' + (g.left > 0 ? '<b>' + fmt(g.left) + '</b>' : '<span class="pc-ok">完成</span>') + '</td></tr>';
+    }).join('');
+    return X.ui.card('目前進度（折盒、裝盒）',
+      '<div class="pc-prog"><div><div class="pc-pt">折盒 <b>' + pd.foldPct + '%</b> <small>實際 ' + fmt(pd.df) + '／全檔期要用 ' + fmt(pd.tf) + ' 個</small></div>' + barHtml(pd.foldPct, 'pc-bar-f') + '</div>' +
+      '<div><div class="pc-pt">裝盒 <b>' + pd.packPct + '%</b> <small>實際 ' + fmt(pd.dp) + '／全檔期要裝 ' + fmt(pd.tp) + ' 盒</small></div>' + barHtml(pd.packPct, 'pc-bar-p') + '</div></div>' +
+      (mrows ? '<div class="tablewrap"><table class="x-table pc-mats"><thead><tr><th>盒子</th><th class="num">全檔期要用</th><th class="num">實際已折</th><th>進度</th><th class="num">還差</th><th class="num">庫存已折盒</th></tr></thead><tbody>' + mrows + '</tbody></table></div>' : '') +
+      (grows ? '<div class="tablewrap" style="margin-top:10px"><table class="x-table pc-mats"><thead><tr><th>禮盒</th><th class="num">全檔期要裝</th><th class="num">實際已裝</th><th>進度</th><th class="num">還差</th></tr></thead><tbody>' + grows + '</tbody></table></div>' : '') +
+      '<p class="small" style="margin:8px 0 0">進度＝下面「每天實際」填的累計 ÷ 全檔期要用／要裝的量（所有週的預估禮盒 × 配方，包含已經過去的週；蛋捲已扣直送門市）。<b>只計這裡填的實際量</b>，和「折盒」頁登記的庫存（右邊「庫存已折盒」）分開算，不會重複。</p>');
+  }
+  function actualCard(R) {
+    var pd = progressData(R), p = R.p, A = actStore(), set = {}, mk = {}, i;
+    R.dates.forEach(function (d) { set[d] = 1; });
+    Object.keys(A).forEach(function (d) { set[d] = 1; });
+    set[R.today] = 1;
+    (view.extra || []).forEach(function (d) { set[d] = 1; });
+    var list = Object.keys(set).filter(validDate).sort();
+    R.mats.forEach(function (m, k) { mk[m.id] = k; });
+    var price = function (id) { var m = R.mats[mk[id]]; if (m) return m.price; var mm = R.src.matById[id]; return mm ? matCfg(mm, p).price : num(p.priceFold); };
+    var head = '<tr><th rowspan="2">日期</th>' + (pd.mats.length ? '<th colspan="' + pd.mats.length + '">實際折盒（個）</th>' : '') + (pd.groups.length ? '<th colspan="' + pd.groups.length + '">實際裝盒（盒）</th>' : '') + '<th rowspan="2" class="num">當天計件（元）</th></tr><tr>' +
+      pd.mats.map(function (m) { return '<th title="' + esc(m.name) + '">' + esc(m.short) + '</th>'; }).join('') + pd.groups.map(function (g) { return '<th>' + esc(GROUP_SHORT[g.g]) + '</th>'; }).join('') + '</tr>';
+    var sumF = {}, sumP = {}, sumPay = 0;
+    var rows = list.map(function (d) {
+      var idx = R.idx[d], pay = 0, isToday = d === R.today, hol = R.hol[d] ? ' <small>' + esc(R.hol[d]) + '</small>' : (dow(d) === 0 || dow(d) === 6 ? ' <small>假日</small>' : '');
+      var cells = pd.mats.map(function (m) {
+        var v = actVal(d, 'fold', m.id), plan = idx != null && mk[m.id] != null ? R.sim.days[idx].fold[mk[m.id]] : 0;
+        if (v != null) { pay += v * price(m.id); sumF[m.id] = (sumF[m.id] || 0) + v; }
+        return '<td><input type="number" min="0" step="1" inputmode="numeric" data-ac="fold" data-date="' + d + '" data-key="' + esc(m.id) + '" value="' + (v != null ? esc(v) : '') + '" placeholder="' + (plan > 0 ? esc(plan) : '') + '" aria-label="' + md(d) + ' 實際折 ' + esc(m.name) + '">' + (plan > 0 ? '<div class="pc-plan">計畫 ' + fmt(plan) + '</div>' : '') + '</td>';
+      }).join('') + pd.groups.map(function (g) {
+        var v = actVal(d, 'pack', g.g), plan = idx != null && R.packG[g.g] ? R.packG[g.g][idx] : 0;
+        if (v != null) { pay += v * num(p.pricePack); sumP[g.g] = (sumP[g.g] || 0) + v; }
+        return '<td><input type="number" min="0" step="1" inputmode="numeric" data-ac="pack" data-date="' + d + '" data-key="' + g.g + '" value="' + (v != null ? esc(v) : '') + '" placeholder="' + (plan > 0 ? esc(plan) : '') + '" aria-label="' + md(d) + ' 實際裝 ' + esc(GROUP_LABEL[g.g]) + '">' + (plan > 0 ? '<div class="pc-plan">計畫 ' + fmt(plan) + '</div>' : '') + '</td>';
+      }).join('');
+      sumPay += pay;
+      return '<tr' + (isToday ? ' class="pc-today"' : '') + '><td class="pc-adate"><b>' + md(d) + '</b>（' + WD[dow(d)] + '）' + (isToday ? ' <span class="pc-arr">今天</span>' : '') + hol + '</td>' + cells + '<td class="num">' + (pay ? money(pay) : '') + '</td></tr>';
+    }).join('');
+    var foot = '<tr class="pc-sum"><td><b>實際合計</b></td>' + pd.mats.map(function (m) { return '<td class="num"><b>' + fmt(sumF[m.id] || 0) + '</b></td>'; }).join('') + pd.groups.map(function (g) { return '<td class="num"><b>' + fmt(sumP[g.g] || 0) + '</b></td>'; }).join('') + '<td class="num"><b>' + money(sumPay) + '</b></td></tr>';
+    if (!pd.mats.length && !pd.groups.length) return '';
+    return X.ui.card('每天實際（折盒、裝盒）',
+      '<div class="pc-addrow"><label class="small">要補填別天：<input type="date" id="pcAcDate" value="' + esc(R.today) + '"></label><button type="button" class="btn gray" data-act="ac-add" style="min-height:32px">加入這一天</button></div>' +
+      '<div class="tablewrap pc-acwrap"><table class="x-table pc-act"><thead>' + head + '</thead><tbody>' + rows + foot + '</tbody></table></div>' +
+      '<p class="small" style="margin:8px 0 0">每天填<b>實際折了幾個、裝了幾盒</b>（合格數），灰字是行事曆的計畫量；填完離開格子就存檔，大家看到的一樣。上面的進度與「計件資料」的實際欄都用這裡的數字。<b>只是記錄</b>，不會改變排程，也不會改庫存（庫存請照常在「折盒」頁登記）。不在行事曆上的日子（例如過去的日子）用上面的日期加入。</p>');
+  }
 
   function dayCell(R, d) {
     var i = R.idx[d];
@@ -390,6 +480,8 @@
     if (f.length) h += '<div class="pc-ln"><i class="pc-tf">折</i><span>' + chips(f, 'pc-cf') + '</span></div>';
     if (k.length) h += '<div class="pc-ln"><i class="pc-tp">裝</i><span>' + chips(k, 'pc-cp') + '</span></div>';
     if (ppl) h += '<div class="pc-meta">需 ' + hrs(sd.needSec) + '／排 ' + hrs(sd.capSec) + ' 小時・' + money(R.day[i].pay) + ' 元</div>';
+    var af = actDayTotal(d, 'fold'), ap = actDayTotal(d, 'pack');
+    if (af || ap) h += '<div class="pc-act-ln">實際 ' + (af ? '折 ' + fmt(af) : '') + (af && ap ? '／' : '') + (ap ? '裝 ' + fmt(ap) : '') + '</div>';
     if (warn.length) h += '<div class="pc-warn">' + warn.map(esc).join('<br>') + '</div>';
     return h + '</div>';
   }
@@ -427,14 +519,19 @@
   }
 
   function payTable(R) {
-    var rows = [], p = R.p;
-    R.mats.forEach(function (m) { if (m.placed > 0) rows.push(['折：' + m.name, m.placed, '個', m.price, m.placed * m.price]); });
-    R.groups.forEach(function (g) { var q = R.packG[g].reduce(function (a, v) { return a + v; }, 0); if (q > 0) rows.push(['裝：' + GROUP_LABEL[g], q, '盒', num(p.pricePack), q * num(p.pricePack)]); });
-    var sum = rows.reduce(function (a, r) { return a + r[4]; }, 0);
-    return '<div class="tablewrap"><table class="x-table"><thead><tr><th>項目</th><th class="num">數量（合格）</th><th class="num">單價（元）</th><th class="num">金額（元）</th></tr></thead><tbody>' +
-      rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td class="num">' + fmt(r[1]) + ' ' + r[2] + '</td><td class="num">' + fmt(r[3], 2) + '</td><td class="num">' + money(r[4]) + '</td></tr>'; }).join('') +
-      '<tr class="pc-sum"><td><b>合計</b></td><td></td><td></td><td class="num"><b>' + money(sum) + '</b></td></tr></tbody></table></div>' +
-      '<p class="small" style="margin:8px 0 0">計件照合格數算；折壞（報廢 ' + fmt(num(p.scrap), 1) + '%）、裝錯重裝（' + fmt(num(p.err), 1) + '%）的時間已經算進每天需要的工時，但不另外計件。同一天最多 ' + R.tot.maxPeople + ' 人。</p>';
+    var rows = [], p = R.p, A = actSum('fold'), P = actSum('pack'), seen = {};
+    R.mats.forEach(function (m) { seen[m.id] = 1; if (m.placed > 0 || num(A[m.id]) > 0) rows.push({ n: '折：' + m.name, plan: m.placed, act: num(A[m.id]), u: '個', price: m.price }); });
+    Object.keys(A).forEach(function (id) { if (seen[id] || !(num(A[id]) > 0)) return; var mm = R.src.matById[id]; rows.push({ n: '折：' + (mm ? mm.name : id), plan: 0, act: num(A[id]), u: '個', price: mm ? matCfg(mm, p).price : num(p.priceFold) }); });
+    GROUPS.forEach(function (g) {
+      var q = R.packG && R.packG[g] ? R.packG[g].reduce(function (a, v) { return a + v; }, 0) : 0;
+      if (q > 0 || num(P[g]) > 0) rows.push({ n: '裝：' + GROUP_LABEL[g], plan: q, act: num(P[g]), u: '盒', price: num(p.pricePack) });
+    });
+    var sp = 0, sa = 0;
+    rows.forEach(function (r) { sp += r.plan * r.price; sa += r.act * r.price; });
+    return '<div class="tablewrap"><table class="x-table"><thead><tr><th>項目</th><th class="num">計畫數量</th><th class="num">實際數量</th><th class="num">單價（元）</th><th class="num">計畫金額</th><th class="num">實際金額</th></tr></thead><tbody>' +
+      rows.map(function (r) { return '<tr><td>' + esc(r.n) + '</td><td class="num">' + fmt(r.plan) + ' ' + r.u + '</td><td class="num">' + (r.act ? '<b>' + fmt(r.act) + '</b> ' + r.u : '<span class="small">—</span>') + '</td><td class="num">' + fmt(r.price, 2) + '</td><td class="num">' + money(r.plan * r.price) + '</td><td class="num">' + (r.act ? '<b>' + money(r.act * r.price) + '</b>' : '<span class="small">—</span>') + '</td></tr>'; }).join('') +
+      '<tr class="pc-sum"><td><b>合計</b></td><td></td><td></td><td></td><td class="num"><b>' + money(sp) + '</b></td><td class="num"><b>' + money(sa) + '</b></td></tr></tbody></table></div>' +
+      '<p class="small" style="margin:8px 0 0">計畫＝行事曆排的量；<b>實際＝上面「每天實際」填的累計</b>（計件照合格數、實際欄為準）。折壞（報廢 ' + fmt(num(p.scrap), 1) + '%）、裝錯重裝（' + fmt(num(p.err), 1) + '%）的時間已經算進每天需要的工時，但不另外計件。同一天最多 ' + R.tot.maxPeople + ' 人。</p>';
   }
 
   function settingsHtml(R) {
@@ -481,25 +578,28 @@
     var intro = '<p class="small" style="margin:0 0 12px">依「業績預估」每週的盒數（到貨日＝區間起往前一週的星期三，當週三～五裝完）和包材已折盒庫存，排每天要來幾個人、折多少、裝多少。' +
       '<b>每天的人數、時數都可以改</b>（改過的格子有金框，清空就改回系統建議），折盒數量會跟著重新分配。只影響這一頁，不會改庫存。</p>';
     if (!R.dates.length) {
-      el.innerHTML = intro + X.ui.empty('從 ' + md(R.start) + ' 起沒有要裝的禮盒：請先到「業績預估」填這次檔期的預估，或檢查「設定」的開始日期。') + settingsHtml(R);
+      el.innerHTML = intro + (R.allNeed ? progressCard(R) : '') + X.ui.empty('從 ' + md(R.start) + ' 起沒有要裝的禮盒：請先到「業績預估」填這次檔期的預估，或檢查「設定」的開始日期。') + (R.allNeed ? actualCard(R) : '') + settingsHtml(R);
       bind(el); return;
     }
-    var t = R.tot, sim = R.sim, first = R.dates[0], last = R.dates[R.dates.length - 1];
+    var t = R.tot, sim = R.sim, first = R.dates[0], last = R.dates[R.dates.length - 1], pg = progressData(R);
     var kpis = X.ui.kpis([
       { label: '要來的天數', value: t.days + ' 天', tone: 'info', sub: md(first) + '～' + md(last) },
       { label: '總人次', value: fmt(t.shifts) + ' 人次', tone: 'info', sub: '同一天最多 ' + t.maxPeople + ' 人' },
       { label: '需要／排定工時', value: hrs(t.needSec) + '／' + hrs(t.capSec), tone: t.needSec > t.capSec + 1 ? 'bad' : 'ok', sub: '小時（含報廢、重裝）' },
       { label: '計件金額（約）', value: money(t.pay) + ' 元', tone: 'muted', sub: '折 ' + fmt(t.fold) + ' 個、裝 ' + fmt(t.pack) + ' 盒' },
       { label: '先折 ' + fmt(num(R.p.ratio)) + '%', value: sim.p1Idx >= 0 ? md(R.dates[sim.p1Idx]) + ' 折完' : '折不到', tone: sim.p1Idx >= 0 && R.dates[sim.p1Idx] <= R.p1End ? 'ok' : 'warn', sub: '期限 ' + md(R.p1End) },
-      { label: '全部折完', value: sim.allIdx >= 0 ? md(R.dates[sim.allIdx]) : '還有 ' + fmt(sim.unplaced) + ' 個', tone: sim.allIdx >= 0 ? 'ok' : 'bad', sub: '補折從 ' + md(R.reserveStart) + ' 起' }
+      { label: '全部折完', value: sim.allIdx >= 0 ? md(R.dates[sim.allIdx]) : '還有 ' + fmt(sim.unplaced) + ' 個', tone: sim.allIdx >= 0 ? 'ok' : 'bad', sub: '補折從 ' + md(R.reserveStart) + ' 起' },
+      { label: '折盒進度', value: pg.foldPct + '%', tone: pg.tf ? (pg.foldPct >= 100 ? 'ok' : 'info') : 'muted', sub: '實際 ' + fmt(pg.df) + '／' + fmt(pg.tf) + ' 個' },
+      { label: '裝盒進度', value: pg.packPct + '%', tone: pg.tp ? (pg.packPct >= 100 ? 'ok' : 'info') : 'muted', sub: '實際 ' + fmt(pg.dp) + '／' + fmt(pg.tp) + ' 盒' }
     ]);
     var warnBanner = t.warnDays ? X.ui.banner('bad', '有 ' + t.warnDays + ' 天人力不夠（行事曆紅字）：請在那幾天或前幾天加人、加時數，或把人數改回系統建議。') :
       (sim.unplaced > 0 ? X.ui.banner('warn', '還有 ' + fmt(sim.unplaced) + ' 個盒子排不進去，請加人或加時數。') : '');
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
-    el.innerHTML = intro + kpis + warnBanner +
+    el.innerHTML = intro + kpis + warnBanner + progressCard(R) +
       X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
+      actualCard(R) +
       X.ui.card('要折的盒子', matsTable(R)) +
       X.ui.card('計件資料', payTable(R)) +
       settingsHtml(R);
@@ -510,11 +610,11 @@
   function saveAndRender(el, mutate) {
     var o = X.ensure('packCal');
     mutate(o);
-    var a = document.activeElement, key = a && a.dataset ? (a.dataset.pc ? 'pc|' + a.dataset.pc + '|' + a.dataset.date : (a.dataset.pp ? 'pp|' + a.dataset.pp : '')) : '';
+    var a = document.activeElement, key = a && a.dataset ? (a.dataset.pc ? 'pc|' + a.dataset.pc + '|' + a.dataset.date : (a.dataset.ac ? 'ac|' + a.dataset.ac + '|' + a.dataset.date + '|' + a.dataset.key : (a.dataset.pp ? 'pp|' + a.dataset.pp : ''))) : '';
     X.save({ silent: true });
     render(el);
     if (key) {
-      var parts = key.split('|'), sel = parts[0] === 'pc' ? '[data-pc="' + parts[1] + '"][data-date="' + parts[2] + '"]' : '[data-pp="' + parts[1] + '"]', n = el.querySelector(sel);
+      var parts = key.split('|'), sel = parts[0] === 'pc' ? '[data-pc="' + parts[1] + '"][data-date="' + parts[2] + '"]' : (parts[0] === 'ac' ? '[data-ac="' + parts[1] + '"][data-date="' + parts[2] + '"][data-key="' + parts[3] + '"]' : '[data-pp="' + parts[1] + '"]'), n = el.querySelector(sel);
       if (n) try { n.focus(); } catch (e) {}
     }
   }
@@ -524,6 +624,17 @@
   }
   function onChange(el, e) {
     var t = e.target;
+    if (t.dataset.ac) { // 實際折盒量、實際裝盒量
+      var kind = t.dataset.ac, adate = t.dataset.date, akey = t.dataset.key, araw = String(t.value).trim(), av = araw === '' ? null : Math.max(0, Math.round(num(araw) * 10) / 10);
+      saveAndRender(el, function (o) {
+        var a = isObj(o.actual) ? o.actual : (o.actual = {}), d = isObj(a[adate]) ? a[adate] : (a[adate] = {}), m = isObj(d[kind]) ? d[kind] : (d[kind] = {});
+        if (av == null) delete m[akey]; else m[akey] = av;
+        if (!Object.keys(m).length) delete d[kind];
+        if (!Object.keys(d).length) delete a[adate];
+        if (!Object.keys(a).length) delete o.actual;
+      });
+      return;
+    }
     if (t.dataset.pc) {
       var date = t.dataset.date, k = t.dataset.pc, raw = String(t.value).trim(), v = raw === '' ? null : num(raw);
       if (v != null && v < 0) v = 0;
@@ -575,15 +686,21 @@
       if (!confirm('設定（時數、比例、單價、秒數、放假日、要折的盒子）全部改回預設？每天改過的人數、時數不受影響。')) return;
       saveAndRender(el, function (o) { delete o.params; });
       X.toast('設定已改回預設');
+    } else if (act === 'ac-add') {
+      var di = el.querySelector('#pcAcDate'), dv = di ? di.value : '';
+      if (!validDate(dv)) { X.toast('請選一個日期'); return; }
+      if (view.extra.indexOf(dv) < 0) view.extra.push(dv);
+      render(el);
+      var first = el.querySelector('[data-ac][data-date="' + dv + '"]'); if (first) { try { first.scrollIntoView({ block: 'center' }); first.focus(); } catch (x) {} }
     } else if (act === 'print') printOnePage();
   }
   function bind(el) {
     if (el._pcBound) return;
     el._pcBound = true;
-    el.addEventListener('change', function (e) { if (e.target.closest('[data-pc],[data-pp],[data-ps],[data-pm]')) onChange(el, e); });
+    el.addEventListener('change', function (e) { if (e.target.closest('[data-pc],[data-pp],[data-ps],[data-pm],[data-ac]')) onChange(el, e); });
     el.addEventListener('click', function (e) { onClick(el, e); });
     el.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('pc-set')) view.open = e.target.open; }, true);
-    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input[data-pc],input[data-pp],input[data-ps],input[data-pm]')) e.target.blur(); });
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input[data-pc],input[data-pp],input[data-ps],input[data-pm],input[data-ac]')) e.target.blur(); });
   }
 
   // ---------- 列印一頁版 ----------
