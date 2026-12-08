@@ -165,16 +165,13 @@
   }
   // 銷售預估：選了時間區間＝業績預估在區間內的合計；沒選區間＝① 手動填的「調整後預估」→ ② 自動計算（進單量＋預估量＋去年同一區間，db.giftForecastMode 不是 'plan'）→ ③ 業績預估原數字
   function giftAutoOn() { var d = getDb(); return !(d && d.giftForecastMode === 'plan'); }
-  function giftForecast(pid, range) {
-    if (!hasRange(range)) {
-      var adj = giftAdjustOf(pid); if (adj) return round2(Math.max(0, num(adj.qty)));
-      if (giftAutoOn()) {
-        try { var a = window.CMSX && CMSX.giftAutoForecast ? CMSX.giftAutoForecast(pid, giftForecastBase(pid)) : null; if (a != null) return round2(a); } catch (e) {}
-      }
-    }
-    return giftForecastBase(pid, range);
-  }
-  function giftForecastBase(pid, range) {
+  // 蛋捲禮盒由代工廠協助折盒、裝盒、直接送到台北門市（京站、A11）的量，不用我們折、裝：銷售預估（首頁包裝需求、待裝盒、還需折盒）要扣掉。
+  // 只扣蛋捲禮盒（名稱有「蛋捲」）；手動填的「調整後預估」不扣（那是你自己定的數字）；設定同「折盒裝盒行事曆」的「蛋捲扣掉直送門市」（packCal.params.direct，預設開）
+  var DIRECT_DEPTS = ['jingzhan', 'a11'];
+  function directOn() { var d = getDb(), pc = d && d.packCal; return !(pc && pc.params && pc.params.direct === false); }
+  function isEggGiftProd(p) { return !!p && /蛋捲/.test(String(p.name || '')) && String(p.category || '').trim() !== '單條'; }
+  // 業績預估裡這個禮盒、在區間內，符合 deptOk 的單位的預估盒數合計
+  function sumForecast(pid, range, deptOk) {
     var d = getDb(), p = productById(d, pid), ranged = hasRange(range);
     var rows = d && d.salesForecastV5 && d.salesForecastV5.rows;
     if (!rows || !p) return 0;
@@ -191,10 +188,29 @@
         if ((range.to && s0 > range.to) || (range.from && e0 < range.from)) return;
       }
       var line = row.lines[i] || {};
-      Object.keys(line).forEach(function (dept) { total += num(line[dept] && line[dept].est); });
+      Object.keys(line).forEach(function (dept) { if (!deptOk || deptOk(dept)) total += num(line[dept] && line[dept].est); });
     });
     return round2(total);
   }
+  // 直送門市（京站、A11）的預估量（只有蛋捲禮盒、設定打開時才有；其他回傳 0）
+  function giftDirectShare(pid, range) {
+    var p = productById(getDb(), pid);
+    if (!p || !directOn() || !isEggGiftProd(p)) return 0;
+    return sumForecast(pid, range, function (dept) { return DIRECT_DEPTS.indexOf(dept) >= 0; });
+  }
+  function giftForecast(pid, range) {
+    var v = null;
+    if (!hasRange(range)) {
+      var adj = giftAdjustOf(pid); if (adj) return round2(Math.max(0, num(adj.qty))); // 手動調整後預估：照你填的，不再扣直送
+      if (giftAutoOn()) {
+        try { var a = window.CMSX && CMSX.giftAutoForecast ? CMSX.giftAutoForecast(pid, giftForecastBase(pid)) : null; if (a != null) v = round2(a); } catch (e) {}
+      }
+    }
+    if (v == null) v = giftForecastBase(pid, range);
+    return round2(Math.max(0, v - giftDirectShare(pid, range)));
+  }
+  // 業績預估原數字（含直送門市，沒扣）
+  function giftForecastBase(pid, range) { return sumForecast(pid, range, null); }
   // 包裝需求＝現貨＋待進貨－預購單－銷售預估（負數＝還不夠，要再裝這麼多盒）
   // ranges＝{ pre, fc }（預購單、銷售預估各自的區間 { from, to }，可省略）
   function giftPackNeed(pid, ranges) {
@@ -276,7 +292,7 @@
 
   root.CMSStock = {
     material: material, materialToFold: materialToFold,
-    stockByCode: stockByCode, preorderByCode: preorderByCode, giftStock: giftStock, giftIncoming: giftIncoming, giftPreorder: giftPreorder, giftForecast: giftForecast, giftForecastBase: giftForecastBase, giftAutoOn: giftAutoOn, giftAdjustOf: giftAdjustOf,
+    stockByCode: stockByCode, preorderByCode: preorderByCode, giftStock: giftStock, giftIncoming: giftIncoming, giftPreorder: giftPreorder, giftForecast: giftForecast, giftForecastBase: giftForecastBase, giftDirectShare: giftDirectShare, giftAutoOn: giftAutoOn, giftAdjustOf: giftAdjustOf,
     giftPackNeed: giftPackNeed, materialPacked: materialPacked, singlePacked: singlePacked, materialToPack: materialToPack
   };
 })(window);

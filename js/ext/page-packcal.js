@@ -415,6 +415,17 @@
     d.foldPct = pctOf(d.df, d.tf); d.packPct = pctOf(d.dp, d.tp);
     return d;
   }
+  // 行事曆最上方：總需求（全檔期要折幾個盒子〔禮盒折合成盒子的量〕、要裝幾盒禮盒）與目前完成
+  function topSummary(R) {
+    var pd = progressData(R);
+    if (!pd.mats.length && !pd.groups.length) return '';
+    var chip = function (label, q, title) { return '<span class="pc-chip pc-cf" title="' + esc(title || label) + '">' + esc(label) + ' <b>' + fmt(q) + '</b></span>'; };
+    var foldChips = pd.mats.filter(function (m) { return m.target > 0; }).map(function (m) { return chip(m.short, m.target, m.name); }).join('');
+    var packChips = pd.groups.filter(function (g) { return g.target > 0; }).map(function (g) { return '<span class="pc-chip pc-cp" title="' + esc(GROUP_LABEL[g.g]) + '">' + esc(GROUP_SHORT[g.g]) + ' <b>' + fmt(g.target) + '</b></span>'; }).join('');
+    return '<div class="pc-top"><div class="pc-top-h">總需求<small>（全檔期；蛋捲' + (R.p.direct ? '已扣直送門市' : '含直送門市') + '）</small></div>' +
+      '<div class="pc-top-b"><div class="pc-top-c"><div class="pc-top-t"><i class="pc-tp">裝</i>裝盒量 <b>' + fmt(pd.tp) + '</b> 盒<span class="pc-top-d">已裝 ' + fmt(pd.dp) + '（' + pd.packPct + '%）</span></div><div class="pc-top-ch">' + (packChips || '<small>沒有</small>') + '</div></div>' +
+      '<div class="pc-top-c"><div class="pc-top-t"><i class="pc-tf">折</i>折盒量（總需求折合）<b>' + fmt(pd.tf) + '</b> 個<span class="pc-top-d">已折 ' + fmt(pd.df) + '（' + pd.foldPct + '%）</span></div><div class="pc-top-ch">' + (foldChips || '<small>沒有</small>') + '</div></div></div></div>';
+  }
   function progressCard(R) {
     var pd = progressData(R);
     if (!pd.mats.length && !pd.groups.length) return '';
@@ -578,7 +589,7 @@
     var intro = '<p class="small" style="margin:0 0 12px">依「業績預估」每週的盒數（到貨日＝區間起往前一週的星期三，當週三～五裝完）和包材已折盒庫存，排每天要來幾個人、折多少、裝多少。' +
       '<b>每天的人數、時數都可以改</b>（改過的格子有金框，清空就改回系統建議），折盒數量會跟著重新分配。只影響這一頁，不會改庫存。</p>';
     if (!R.dates.length) {
-      el.innerHTML = intro + (R.allNeed ? progressCard(R) : '') + X.ui.empty('從 ' + md(R.start) + ' 起沒有要裝的禮盒：請先到「業績預估」填這次檔期的預估，或檢查「設定」的開始日期。') + (R.allNeed ? actualCard(R) : '') + settingsHtml(R);
+      el.innerHTML = intro + (R.allNeed ? topSummary(R) + progressCard(R) : '') + X.ui.empty('從 ' + md(R.start) + ' 起沒有要裝的禮盒：請先到「業績預估」填這次檔期的預估，或檢查「設定」的開始日期。') + (R.allNeed ? actualCard(R) : '') + settingsHtml(R);
       bind(el); return;
     }
     var t = R.tot, sim = R.sim, first = R.dates[0], last = R.dates[R.dates.length - 1], pg = progressData(R);
@@ -597,7 +608,7 @@
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
-    el.innerHTML = intro + kpis + warnBanner + progressCard(R) +
+    el.innerHTML = intro + topSummary(R) + kpis + warnBanner + progressCard(R) +
       X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
       actualCard(R) +
       X.ui.card('要折的盒子', matsTable(R)) +

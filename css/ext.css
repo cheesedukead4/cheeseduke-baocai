@@ -516,3 +516,13 @@ td .pc-bar{display:inline-block;width:110px;vertical-align:middle;margin-right:6
 .pc-addrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
 .pc-addrow input{padding:4px 6px;border:1px solid var(--line-strong,#cfd8c8);border-radius:6px;font:inherit}
 .pc-act-ln{margin-top:4px;font-size:12.5px;font-weight:700;color:#0F3F25;background:#E4ECDD;border-radius:4px;padding:1px 6px;white-space:nowrap}
+
+
+/* 折盒裝盒行事曆最上方：總需求 */
+.pc-top{border:1px solid #D3C294;background:#FBF6E8;border-radius:10px;padding:10px 14px;margin:0 0 12px}
+.pc-top-h{font-weight:700;font-size:16px;color:var(--cd-green,#0F3F25);margin:0 0 6px}.pc-top-h small{font-weight:400;color:var(--text-2,#5B4C37);margin-left:6px}
+.pc-top-b{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px 18px}
+.pc-top-t{font-size:15px;display:flex;align-items:baseline;flex-wrap:wrap;gap:6px}.pc-top-t b{font-size:24px;color:var(--cd-green,#0F3F25)}
+.pc-top-t .pc-tf,.pc-top-t .pc-tp{align-self:center}
+.pc-top-d{margin-left:auto;font-size:13px;color:var(--text-2,#5B4C37)}
+.pc-top-ch{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
