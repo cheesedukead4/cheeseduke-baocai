@@ -19,6 +19,10 @@
  *   有缺盒、折不完就從缺的那天往前、優先補折日加人；最後把用不到的人數扣掉）。改過的天（金框）固定不動，清空就改回建議。
  * 資料：db.packCal（見 ext-core.js）＝ { params: 參數, days: { 'YYYY-MM-DD': { people, hours } } }，所有人看到的一樣；
  *   只寫 packCal，不影響庫存、叫貨等其他計算。
+ * 折盒效率自動學習（2026-12-08）：「折盒」頁登記折盒時有填人員、起訖時間的場次（movements.workMin），會換算每種盒子實際折一個要幾秒，
+ *   用這個取代預設／手填前的秒數去排行事曆（沒手動填秒數的盒子才套用；樣本少時和預設秒數加權平均，樣本越多越相信實際；太短、離譜的場次不算）。
+ *   一個場次同時折好幾種盒子時，工時依「個數 × 原本秒數」分給各盒子；學到的是「每折好一個合格品」的時間（含折壞重折的時間，所以學習用的秒數＝實際時間 × (1－報廢率)，不會重複算報廢）。
+ *   設定可關閉（p.learn）、可設看最近幾天的紀錄（p.learnDays，預設 60）。裝盒目前沒有計時紀錄，不學。
  * 每天想安排的折盒、裝盒數量可以改（2026-12-08）：每一天的「調整數量」裡，每種盒子要折幾個、每種禮盒要裝幾盒都可以自己填，
  *   存在 db.packCal.days[日期].fold = { 包材 id: 個數 }、.pack = { 禮盒種類: 盒數 }（金框＝手動；清空＝改回系統建議）。
  *   手動的天「固定」：折盒量照填（時間先扣掉），其他盒子、其他天仍照系統算（人數建議也會跟著補）；裝盒量照填（改變當天各禮盒的分配，整個禮盒種類排定的總量和需求不同時會提醒）。
@@ -38,7 +42,7 @@
   var GROUP_SHORT = { egg10: '蛋捲', box8: '費雪8入', box5: '費雪5入', other: '其他' };
   var DIRECT = ['jingzhan', 'a11']; // 直送門市：京站、A11（蛋捲）
   var FIXED_HOLIDAYS = [['01-01', '元旦'], ['02-28', '和平紀念日'], ['04-04', '兒童節'], ['05-01', '勞動節'], ['09-28', '教師節'], ['10-10', '國慶日'], ['10-25', '臺灣光復節'], ['12-25', '行憲紀念日']];
-  var DEF = { hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
+  var DEF = { learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
   var DEF_PACK_SEC = { egg10: 30, box8: 30, box5: 30, other: 30 };
   var MIN_BLOCK = 10; // 一次至少折幾個（不到又不是剛好折完就不排）
 
@@ -98,11 +102,47 @@
     return cat ? /盒/.test(cat) : /盒|蓋/.test(name);
   }
   function isLid(m) { var n = String((m && m.name) || ''); return /底|蓋/.test(n) && !/袖套/.test(n); }
+  // 折盒效率學習：包材 id → { sec 學到的秒數, base 原本秒數, f 實際時間÷預期時間, n 個數, sess 場次, perHour 每人每小時折幾個 }
+  var LEARN = {};
+  function baseSec(m, p) { var o = isObj(p.mats[String(m.id)]) ? p.mats[String(m.id)] : {}; return o.sec > 0 ? num(o.sec) : (isLid(m) ? 35 : 70); }
+  function learnFold(p) {
+    var out = {};
+    if (p.learn === false) return out;
+    var days = Math.max(7, num(p.learnDays) || 60), from = addDays(X.today(), -days), sess = {}, matById = {}, acc = {};
+    var scrapF = 1 - Math.min(90, Math.max(0, num(p.scrap))) / 100;
+    X.materials().forEach(function (m) { if (m) matById[String(m.id)] = m; });
+    (X.get('movements') || []).forEach(function (r) {
+      if (!isObj(r) || r.voided === true || r.type !== 'fold' || !(num(r.workMin) > 0) || !String(r.worker || '').trim()) return;
+      if (String(r.date || '').slice(0, 10) < from) return;
+      var m = matById[String(r.materialId)];
+      if (!m || !(num(r.qty) > 0)) return;
+      var k = r.batchId ? 'b:' + r.batchId : 'r:' + r.id, s0 = sess[k] || (sess[k] = { sec: num(r.workMin) * 60, items: [] });
+      s0.items.push({ m: m, q: num(r.qty) });
+    });
+    Object.keys(sess).forEach(function (k) {
+      var s0 = sess[k], def = 0;
+      s0.items.forEach(function (it) { it.b = baseSec(it.m, p); def += it.q * it.b / scrapF; });
+      if (def < 600 || s0.sec < 600) return; // 太短的場次（不到 10 分鐘）誤差大，不算
+      var f = s0.sec / def;
+      if (f < 0.25 || f > 4) return; // 離譜的（時間填錯）不算
+      s0.items.forEach(function (it) {
+        var w = it.q * it.b / scrapF, a = acc[it.m.id] || (acc[it.m.id] = { num: 0, den: 0, n: 0, sess: 0, base: it.b });
+        a.num += f * w; a.den += w; a.n += it.q; a.sess++; a.base = it.b;
+      });
+    });
+    Object.keys(acc).forEach(function (id) {
+      var a = acc[id], f = a.num / a.den, w = a.n / (a.n + 100), fe = 1 + w * (f - 1); // 樣本少就靠近預設，個數越多越相信實際
+      out[id] = { sec: Math.max(5, Math.round(a.base * fe)), base: a.base, f: f, n: a.n, sess: a.sess, perHour: r1(3600 / (a.base / scrapF * f)) };
+    });
+    return out;
+  }
   function matCfg(m, p) {
     var o = isObj(p.mats[String(m.id)]) ? p.mats[String(m.id)] : {};
+    var L = LEARN[String(m.id)];
     return {
       on: typeof o.on === 'boolean' ? o.on : foldDefault(m),
-      sec: o.sec > 0 ? num(o.sec) : (isLid(m) ? 35 : 70),
+      sec: o.sec > 0 ? num(o.sec) : (L ? L.sec : (isLid(m) ? 35 : 70)),
+      secSrc: o.sec > 0 ? 'manual' : (L ? 'learn' : 'default'),
       price: o.price != null && o.price !== '' && num(o.price) >= 0 ? num(o.price) : (isLid(m) ? p.priceFold / 2 : p.priceFold),
       secSet: o.sec > 0, priceSet: o.price != null && o.price !== ''
     };
@@ -290,6 +330,7 @@
   // ---------- 組出整份行事曆 ----------
   function build() {
     var p = params(), today = X.today();
+    LEARN = learnFold(p);
     var start = validDate(p.start) && p.start > today ? p.start : today;
     var hol = parseHolidays(holidayText(p, start));
     var src = gather(p);
@@ -377,7 +418,7 @@
       var need = dem.reduce(function (a, v) { return a + v; }, 0), total = Math.max(0, Math.ceil(need - init - 1e-9));
       var unf = num(st.unfolded), pooled = Array.isArray(st.pooled) && st.pooled.length > 1;
       if (st.hideUnfolded && st.source != null) { var s2 = X.materialStock(st.source) || {}; unf = num(s2.unfolded); }
-      return { id: mid, m: m, name: (m && m.name) || mid, short: shortName(m), sec: c.sec, price: c.price, fe: c.sec / scrapF, init: init, need: need,
+      return { id: mid, m: m, name: (m && m.name) || mid, short: shortName(m), sec: c.sec, secSrc: c.secSrc, price: c.price, fe: c.sec / scrapF, init: init, need: need,
         total: total, cap1: Math.ceil(total * ratio - 1e-9), dem: dem, usedBy: Object.keys(usedBy), unfolded: unf, pool: pooled ? st.pooled.slice().sort().join(',') : mid, pooled: pooled };
     });
     var reserveStart = validDate(p.reserveStart) ? p.reserveStart : addDays(mondayOf(items[items.length - 1].arr), -7);
@@ -467,6 +508,11 @@
     return d;
   }
   // 行事曆最上方：總需求（全檔期要折幾個盒子〔禮盒折合成盒子的量〕、要裝幾盒禮盒）與目前完成
+  function learnNote(R) {
+    var rows = (R.mats || []).filter(function (m) { return m.secSrc === 'learn' && LEARN[m.id]; });
+    if (!rows.length) return '';
+    return X.ui.banner('info', '<b>折盒效率已依實際折盒紀錄調整</b>（折盒頁有填人員、起訖時間的場次）：' + rows.map(function (m) { var L = LEARN[m.id]; return esc(m.short) + ' ' + fmt(L.base) + ' → <b>' + fmt(L.sec) + '</b> 秒／個（每人每小時約 ' + fmt(L.perHour, 1) + ' 個，' + L.sess + ' 場）'; }).join('；') + '。紀錄越多越準；到「設定」可以關閉或手動指定秒數。');
+  }
   function topSummary(R) {
     var pd = progressData(R);
     if (!pd.mats.length && !pd.groups.length) return '';
@@ -580,7 +626,7 @@
   function matsTable(R) {
     var rows = R.mats.map(function (m) {
       var pool = R.pools[m.pool], short = pool && pool.need > pool.unf + 1e-6 && pool.mats[0] === m;
-      return '<tr><td>' + esc(X.materialLabel(m.m)) + '<div class="small">' + esc(m.usedBy.join('、')) + '用</div></td>' +
+      return '<tr><td>' + esc(X.materialLabel(m.m)) + '<div class="small">' + esc(m.usedBy.join('、')) + '用　折一個 ' + fmt(m.sec) + ' 秒' + (m.secSrc === 'learn' ? '（依實際折盒紀錄）' : (m.secSrc === 'manual' ? '（手動）' : '')) + '</div></td>' +
         '<td class="num">' + fmt(m.init) + '</td><td class="num">' + fmt(Math.ceil(m.need - 1e-9)) + '</td><td class="num"><b>' + fmt(m.total) + '</b></td>' +
         '<td class="num">' + fmt(m.cap1) + '</td><td class="num">' + fmt(m.before) + '</td><td class="num">' + fmt(m.after) + '</td>' +
         '<td class="num">' + (m.left > 0 ? '<b class="pc-bad">' + fmt(m.left) + '</b>' : '0') + '</td><td class="num">' + fmt(m.scrapExtra) + '</td>' +
@@ -623,9 +669,10 @@
       inp('pricePack', '裝盒單價（元／盒）', p.pricePack, 'number', '0.05') +
       inp('scrap', '折盒報廢率（%）', p.scrap, 'number', '0.1') +
       inp('err', '裝盒錯誤率（%）', p.err, 'number', '0.1') +
+      inp('learnDays', '折盒效率：看最近幾天的折盒紀錄', p.learnDays, 'number', '1', '折盒頁有填人員、起訖時間的場次') +
       inp('pctEgg', '蛋捲裝盒量＝預估的幾 %', p.pctEgg, 'number', '5') +
       inp('pctFee', '費雪裝盒量＝預估的幾 %', p.pctFee, 'number', '5') +
-      '</div><div class="pc-checks">' + chk('direct', '蛋捲扣掉直送門市（京站、A11）', p.direct) + chk('useGiftStock', '扣掉已經裝好的禮盒（總表現貨），先抵最早的批次', p.useGiftStock) + '</div>';
+      '</div><div class="pc-checks">' + chk('learn', '折盒秒數依實際折盒紀錄自動調整（沒手動填秒數的盒子）', p.learn !== false) + chk('direct', '蛋捲扣掉直送門市（京站、A11）', p.direct) + chk('useGiftStock', '扣掉已經裝好的禮盒（總表現貨），先抵最早的批次', p.useGiftStock) + '</div>';
     var packSec = '<div class="pc-sub"><b>裝盒秒數（一盒）</b><div class="pc-inline">' + GROUPS.map(function (g) {
       return '<label>' + esc(GROUP_LABEL[g]) + ' <input type="number" min="1" step="1" data-ps="' + g + '" value="' + p.packSec[g] + '"> 秒</label>';
     }).join('') + '</div></div>';
@@ -634,11 +681,13 @@
     Object.keys(R.src.gifts).forEach(function (pid) { (X.recipes() || []).forEach(function (r) { if (r && String(r.productId) === pid) used[String(r.materialId)] = true; }); });
     var mrows = Object.keys(used).map(function (mid) { return R.src.matById[mid]; }).filter(Boolean).sort(function (a, b) { return String(a.code || '').localeCompare(String(b.code || ''), 'zh-TW', { numeric: true }); }).map(function (m) {
       var c = matCfg(m, p), id = esc(String(m.id));
+      var L = LEARN[String(m.id)];
       return '<tr><td><label class="x-check"><input type="checkbox" data-pm="on" data-mid="' + id + '"' + (c.on ? ' checked' : '') + '> ' + esc(X.materialLabel(m)) + '</label></td>' +
-        '<td><input type="number" min="1" step="1" data-pm="sec" data-mid="' + id + '" value="' + c.sec + '"' + (c.on ? '' : ' disabled') + '> 秒</td>' +
+        '<td><input type="number" min="1" step="1" data-pm="sec" data-mid="' + id + '" value="' + c.sec + '"' + (c.on ? '' : ' disabled') + ' class="' + (c.secSrc === 'manual' ? 'pc-fixed' : '') + '"> 秒' + (c.secSrc === 'learn' ? ' <small class="pc-hint">實際效率</small>' : (c.secSrc === 'manual' ? ' <small class="pc-hint">手動（清空＝改用學習／預設）</small>' : '')) + '</td>' +
+        '<td class="small">' + (L ? '每人每小時約 <b>' + fmt(L.perHour, 1) + '</b> 個<br>依 ' + L.sess + ' 場、' + fmt(L.n) + ' 個紀錄（原本 ' + fmt(L.base) + ' 秒）' : '還沒有計時紀錄') + '</td>' +
         '<td><input type="number" min="0" step="0.05" data-pm="price" data-mid="' + id + '" value="' + c.price + '"' + (c.on ? '' : ' disabled') + '> 元</td></tr>';
     }).join('');
-    var mats = '<div class="pc-sub"><b>要折的盒子（勾選＝排進行事曆）</b><div class="tablewrap"><table class="x-table pc-mset"><thead><tr><th>包材（這次禮盒配方用到的）</th><th>折一個幾秒</th><th>計件單價</th></tr></thead><tbody>' + (mrows || '<tr><td colspan="3">目前沒有禮盒有預估量</td></tr>') + '</tbody></table></div></div>';
+    var mats = '<div class="pc-sub"><b>要折的盒子（勾選＝排進行事曆）</b><div class="tablewrap"><table class="x-table pc-mset"><thead><tr><th>包材（這次禮盒配方用到的）</th><th>折一個幾秒</th><th>實際折盒效率（折盒頁的計時紀錄）</th><th>計件單價</th></tr></thead><tbody>' + (mrows || '<tr><td colspan="4">目前沒有禮盒有預估量</td></tr>') + '</tbody></table></div></div>';
     var hol = '<div class="pc-sub"><b>放假日（不出勤）</b><p class="small" style="margin:2px 0 6px">一行一天：日期 名稱（例：2027-02-05 除夕）。週六、週日一定不排。</p><textarea data-pp="holidayText" rows="5" class="pc-hol-text">' + esc(holidayText(p, R.start)) + '</textarea></div>';
     var btns = '<div class="pc-btns"><button type="button" class="btn gray" data-act="reset-days">每天人數、時數、折盒裝盒數量全部改回系統建議</button><button type="button" class="btn gray" data-act="reset-params">設定全部改回預設</button></div>';
     return '<details class="pc-set"' + (view.open ? ' open' : '') + '><summary>設定（時數、比例、單價、秒數、放假日、要折的盒子）</summary>' + form + packSec + mats + hol + btns + '</details>';
@@ -671,7 +720,7 @@
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
-    el.innerHTML = intro + topSummary(R) + kpis + warnBanner + progressCard(R) +
+    el.innerHTML = intro + learnNote(R) + topSummary(R) + kpis + warnBanner + progressCard(R) +
       X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
       actualCard(R) +
       X.ui.card('要折的盒子', matsTable(R)) +
