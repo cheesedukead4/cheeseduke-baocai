@@ -526,3 +526,15 @@ td .pc-bar{display:inline-block;width:110px;vertical-align:middle;margin-right:6
 .pc-top-t .pc-tf,.pc-top-t .pc-tp{align-self:center}
 .pc-top-d{margin-left:auto;font-size:13px;color:var(--text-2,#5B4C37)}
 .pc-top-ch{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+
+
+/* 折盒裝盒行事曆：每天調整折盒、裝盒數量 */
+.pc-adj{margin-top:6px;border-top:1px dashed var(--line,#e3e7ef);padding-top:4px}
+.pc-adj>summary{cursor:pointer;font-size:12.5px;color:var(--text-2,#5B4C37);list-style:none}
+.pc-adj>summary::-webkit-details-marker{display:none}
+.pc-adj>summary::before{content:'✎ '}
+.pc-adjn{margin-left:6px;font-size:11.5px;background:var(--cd-gold-soft,#f6ecd2);border-radius:999px;padding:0 6px}
+.pc-qi{display:flex;align-items:center;gap:4px;margin:3px 0;font-size:13px}
+.pc-qi i{flex:none}
+.pc-qi span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-qi input{width:64px;text-align:right;padding:2px 4px;border:1px solid #cfd8c8;border-radius:6px;font:inherit}

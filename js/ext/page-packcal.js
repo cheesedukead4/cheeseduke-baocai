@@ -19,6 +19,9 @@
  *   有缺盒、折不完就從缺的那天往前、優先補折日加人；最後把用不到的人數扣掉）。改過的天（金框）固定不動，清空就改回建議。
  * 資料：db.packCal（見 ext-core.js）＝ { params: 參數, days: { 'YYYY-MM-DD': { people, hours } } }，所有人看到的一樣；
  *   只寫 packCal，不影響庫存、叫貨等其他計算。
+ * 每天想安排的折盒、裝盒數量可以改（2026-12-08）：每一天的「調整數量」裡，每種盒子要折幾個、每種禮盒要裝幾盒都可以自己填，
+ *   存在 db.packCal.days[日期].fold = { 包材 id: 個數 }、.pack = { 禮盒種類: 盒數 }（金框＝手動；清空＝改回系統建議）。
+ *   手動的天「固定」：折盒量照填（時間先扣掉），其他盒子、其他天仍照系統算（人數建議也會跟著補）；裝盒量照填（改變當天各禮盒的分配，整個禮盒種類排定的總量和需求不同時會提醒）。
  * 實際折盒量、實際裝盒量（2026-12-08）：每天可以填「實際折了幾個（每種盒子）」「實際裝了幾盒（每種禮盒）」，
  *   存在 db.packCal.actual = { 'YYYY-MM-DD': { fold: { 包材 id: 個數 }, pack: { 禮盒種類: 盒數 } } }（所有人看到的一樣）。
  *   「目前進度」＝實際累計 ÷ 全檔期要用的量（所有週的預估禮盒 × 配方，不管日子過了沒；進度只計這裡填的實際，和折盒頁登記的庫存分開）；
@@ -178,6 +181,16 @@
     return out;
   }
 
+  function splitInt(q, w) {
+    var n = w.length, t = w.reduce(function (a, v) { return a + v; }, 0), out = [], i;
+    if (!n) return out;
+    if (!(t > 0)) { var b = Math.floor(q / n); for (i = 0; i < n; i++) out.push(b + (i < q - b * n ? 1 : 0)); return out; }
+    var fr = [], used = 0;
+    for (i = 0; i < n; i++) { var x = q * w[i] / t; out.push(Math.floor(x + 1e-9)); fr.push(x - Math.floor(x + 1e-9)); used += out[i]; }
+    var left = q - used;
+    fr.map(function (f, j) { return j; }).sort(function (a, b) { return fr[b] - fr[a]; }).forEach(function (j) { if (left > 0) { out[j]++; left--; } });
+    return out;
+  }
   // ---------- 排程（純計算，不碰畫面） ----------
   // S：{ dates, hours（每人時數）, packSec（每天裝盒秒數，含錯誤率）, reserve（補折日起＝true）, p1（先折期限內＝true）, la,
   //      mats: [{ init（已折好）, total（還要折）, cap1（先折上限）, fe（每個折盒秒數，含報廢率）, dem（每天要用掉幾個） }] }
@@ -187,25 +200,34 @@
     S.mats.forEach(function (m, j) { prev[j] = 0; cum[j] = 0; var s = 0; pre[j] = m.dem.map(function (v) { s += v; return s; }); });
     var out = { days: [], p1Idx: -1, allIdx: -1, shortIdx: -1, packShortIdx: -1, unplaced: 0, prev: prev };
     for (var i = 0; i < N; i++) {
-      var cap = num(people[i]) * num(S.hours[i]) * 3600, FA = Math.max(0, cap - S.packSec[i]);
+      var fx = S.fixF ? S.fixF[i] : null, fixedSec = 0;
+      if (fx) for (k = 0; k < M; k++) if (fx[k] != null) fixedSec += fx[k] * S.mats[k].fe;
+      var cap = num(people[i]) * num(S.hours[i]) * 3600, FA = Math.max(0, cap - S.packSec[i] - fixedSec);
       var urg = [], urgF = [], U = 0, used = 0, li = Math.min(i + la - 1, N - 1);
       for (k = 0; k < M; k++) {
+        if (fx && fx[k] != null) { urg[k] = 0; continue; } // 手動填的盒子不算急需、先折（時間已經先扣掉）
         var m = S.mats[k], u = Math.max(0, Math.min(m.total - prev[k], Math.max(0, pre[k][li] - m.init - prev[k])));
         urg[k] = u; U += u * m.fe;
       }
       var su = U <= 0 ? 1 : Math.min(1, FA / U);
       for (k = 0; k < M; k++) {
+        if (fx && fx[k] != null) { urgF[k] = 0; continue; }
         var x = Math.floor(urg[k] * su + 1e-6);
         if (!(x >= MIN_BLOCK || x >= urg[k])) x = 0;
         urgF[k] = x; used += x * S.mats[k].fe;
       }
       var FR = Math.max(0, FA - used), fold = [], end = [], short = [], foldSec = 0;
       for (k = 0; k < M; k++) {
-        var mm = S.mats[k], capT = S.reserve[i] ? mm.total : mm.cap1, rem = Math.max(0, capT - prev[k] - urgF[k]);
-        var y = Math.floor(Math.min(rem, FR / mm.fe) + 1e-6);
-        if (!(y >= MIN_BLOCK || y >= rem)) y = 0;
-        FR = Math.max(0, FR - y * mm.fe);
-        fold[k] = urgF[k] + y; prev[k] += fold[k]; cum[k] += mm.dem[i];
+        var mm = S.mats[k];
+        if (fx && fx[k] != null) fold[k] = fx[k]; // 手動填的數量
+        else {
+          var capT = S.reserve[i] ? mm.total : mm.cap1, rem = Math.max(0, capT - prev[k] - urgF[k]);
+          var y = Math.floor(Math.min(rem, FR / mm.fe) + 1e-6);
+          if (!(y >= MIN_BLOCK || y >= rem)) y = 0;
+          FR = Math.max(0, FR - y * mm.fe);
+          fold[k] = urgF[k] + y;
+        }
+        prev[k] += fold[k]; cum[k] += mm.dem[i];
         foldSec += fold[k] * mm.fe;
         end[k] = mm.init + prev[k] - cum[k];
         if (end[k] < -1e-6) short.push(k);
@@ -215,7 +237,7 @@
       if (S.packSec[i] > cap + 1e-6 && out.packShortIdx < 0) out.packShortIdx = i;
       if (out.p1Idx < 0 && S.mats.every(function (q, j) { return prev[j] >= q.cap1; })) out.p1Idx = i;
       if (out.allIdx < 0 && S.mats.every(function (q, j) { return prev[j] >= q.total; })) out.allIdx = i;
-      out.days.push({ fold: fold, end: end, short: short, foldSec: foldSec, needSec: need, capSec: cap, packOver: S.packSec[i] > cap + 1e-6 });
+      out.days.push({ fold: fold, end: end, short: short, foldSec: foldSec, needSec: need, capSec: cap, packOver: S.packSec[i] > cap + 1e-6, over: need > cap + 1e-6 && cap >= 0 });
     }
     S.mats.forEach(function (m, j) { out.unplaced += Math.max(0, m.total - prev[j]); });
     return out;
@@ -225,7 +247,7 @@
   function suggest(S, fixed, base) {
     var N = S.dates.length, people = [], added = [], i;
     for (i = 0; i < N; i++) {
-      var sh = num(S.hours[i]) * 3600, pk = sh > 0 ? Math.ceil(S.packSec[i] / sh - 1e-9) : 0;
+      var sh = num(S.hours[i]) * 3600, pk = sh > 0 ? Math.ceil((S.packSec[i] + (S.fixSec ? S.fixSec[i] : 0)) / sh - 1e-9) : 0;
       people[i] = fixed[i] != null ? fixed[i] : (sh > 0 ? Math.max(pk, S.p1[i] ? base : 0) : 0);
       added[i] = 0;
     }
@@ -306,6 +328,26 @@
       it.win.forEach(function (x, j) { if (x in idx) arr[idx[x]] += b + (j < rr ? 1 : 0); });
       groupsUsed[src.gifts[it.pid].grp] = true;
     });
+    // 手動改的裝盒量（每種禮盒種類、每一天）：照填，當天該種類各禮盒依原本比例分配
+    var needG = {}, ovPack = {}, packDiff = {};
+    Object.keys(packP).forEach(function (pid) { var g = src.gifts[pid].grp; needG[g] = (needG[g] || 0) + packP[pid].reduce(function (a, v) { return a + v; }, 0); });
+    dates.forEach(function (x, i) {
+      var o = dayOverride(x);
+      if (isObj(o.pack)) Object.keys(o.pack).forEach(function (g) { if (GROUPS.indexOf(g) >= 0 && o.pack[g] != null && o.pack[g] !== '' && num(o.pack[g]) >= 0) (ovPack[g] = ovPack[g] || {})[i] = Math.round(num(o.pack[g])); });
+    });
+    Object.keys(ovPack).forEach(function (g) {
+      var pids = Object.keys(packP).filter(function (pid) { return src.gifts[pid].grp === g; });
+      if (!pids.length) return;
+      var tot = pids.map(function (pid) { return packP[pid].reduce(function (a, v) { return a + v; }, 0); });
+      Object.keys(ovPack[g]).forEach(function (ix) {
+        var i = +ix, w = pids.map(function (pid) { return packP[pid][i]; });
+        if (!w.some(function (v) { return v > 0; })) w = tot;
+        var parts = splitInt(ovPack[g][i], w);
+        pids.forEach(function (pid, j) { packP[pid][i] = parts[j]; });
+      });
+      var now = 0; pids.forEach(function (pid) { now += packP[pid].reduce(function (a, v) { return a + v; }, 0); });
+      if (now !== Math.round(needG[g] || 0)) packDiff[g] = now - Math.round(needG[g] || 0);
+    });
     var groups = GROUPS.filter(function (g) { return groupsUsed[g]; });
     var packG = {}, packSec = dates.map(function () { return 0; }), errF = 1 + num(p.err) / 100;
     groups.forEach(function (g) { packG[g] = dates.map(function () { return 0; }); });
@@ -346,20 +388,29 @@
       hours.push(o.hours != null && o.hours !== '' && num(o.hours) >= 0 ? num(o.hours) : num(p.hours));
       fixed.push(o.people != null && o.people !== '' && num(o.people) >= 0 ? Math.round(num(o.people)) : null);
     });
-    var S = { dates: dates, hours: hours, packSec: packSec, la: p.lookahead, mats: mats,
+    var mIdx = {};
+    mats.forEach(function (m, k) { mIdx[m.id] = k; });
+    var fixF = dates.map(function (x) {
+      var o = dayOverride(x), row = mats.map(function () { return null; });
+      if (isObj(o.fold)) Object.keys(o.fold).forEach(function (id) { if (id in mIdx && o.fold[id] != null && o.fold[id] !== '' && num(o.fold[id]) >= 0) row[mIdx[id]] = Math.round(num(o.fold[id])); });
+      return row;
+    });
+    var fixSec = fixF.map(function (row) { var t = 0; row.forEach(function (v, k) { if (v != null) t += v * mats[k].fe; }); return t; });
+    var S = { dates: dates, hours: hours, packSec: packSec, la: p.lookahead, mats: mats, fixF: fixF, fixSec: fixSec,
       reserve: dates.map(function (x) { return x >= reserveStart; }), p1: dates.map(function (x) { return x <= p1End; }) };
     var people = suggest(S, fixed, Math.max(0, Math.round(num(p.base))));
     var sim = simulate(S, people);
     var arrivals = {};
     items.forEach(function (it) { arrivals[it.arr] = true; });
     res.dates = dates; res.idx = idx; res.groups = groups; res.packG = packG; res.packP = packP; res.packSec = packSec; res.mats = mats;
-    res.S = S; res.people = people; res.fixed = fixed; res.hours = hours; res.sim = sim; res.reserveStart = reserveStart; res.p1End = p1End; res.arrivals = arrivals;
+    res.packDiff = packDiff; res.S = S; res.people = people; res.fixed = fixed; res.hours = hours; res.sim = sim; res.reserveStart = reserveStart; res.p1End = p1End; res.arrivals = arrivals;
     // 每天的計件金額、提醒
     res.day = dates.map(function (x, i) {
       var sd = sim.days[i], pay = 0, warn = [];
       mats.forEach(function (m, k) { pay += sd.fold[k] * m.price; });
       groups.forEach(function (g) { pay += packG[g][i] * num(p.pricePack); });
       if (sd.packOver) warn.push('裝不完：還差 ' + hrs(packSec[i] - sd.capSec) + ' 小時');
+      else if (sd.over) warn.push('時間不夠：還差 ' + hrs(sd.needSec - sd.capSec) + ' 小時');
       sd.short.forEach(function (k) { warn.push('缺' + mats[k].short + ' ' + fmt(Math.ceil(-sd.end[k] - 1e-9))); });
       return { pay: pay, warn: warn };
     });
@@ -387,7 +438,7 @@
   }
 
   // ---------- 畫面 ----------
-  var view = { open: false, extra: [] };
+  var view = { open: false, extra: [], adj: {} };
   function chips(list, cls) { return list.map(function (c) { return '<span class="pc-chip ' + cls + '" title="' + esc(c.title || c.name) + '">' + esc(c.name) + ' <b>' + fmt(c.q) + '</b></span>'; }).join(''); }
   function dayFolds(R, i) { var out = []; R.mats.forEach(function (m, k) { var q = R.sim.days[i].fold[k]; if (q > 0) out.push({ name: m.short, title: m.name, q: q }); }); return out; }
   function dayPacks(R, i) { var out = []; R.groups.forEach(function (g) { var q = R.packG[g][i]; if (q > 0) out.push({ name: GROUP_SHORT[g], title: GROUP_LABEL[g], q: q }); }); return out; }
@@ -494,6 +545,16 @@
     var af = actDayTotal(d, 'fold'), ap = actDayTotal(d, 'pack');
     if (af || ap) h += '<div class="pc-act-ln">實際 ' + (af ? '折 ' + fmt(af) : '') + (af && ap ? '／' : '') + (ap ? '裝 ' + fmt(ap) : '') + '</div>';
     if (warn.length) h += '<div class="pc-warn">' + warn.map(esc).join('<br>') + '</div>';
+    // 調整數量：每種盒子要折幾個、每種禮盒要裝幾盒（金框＝手動；清空＝改回系統建議）
+    var ov = dayOverride(d), nAdj = (isObj(ov.fold) ? Object.keys(ov.fold).length : 0) + (isObj(ov.pack) ? Object.keys(ov.pack).length : 0);
+    var rowsA = R.mats.map(function (m, k) {
+      var has = isObj(ov.fold) && ov.fold[m.id] != null && ov.fold[m.id] !== '';
+      return '<label class="pc-qi"><i class="pc-tf">折</i><span title="' + esc(m.name) + '">' + esc(m.short) + '</span><input type="number" min="0" step="1" inputmode="numeric" class="' + (has ? 'pc-fixed' : '') + '" data-pq="fold" data-date="' + d + '" data-key="' + esc(m.id) + '" value="' + sd.fold[k] + '" aria-label="' + md(d) + ' 折 ' + esc(m.name) + '"></label>';
+    }).join('') + R.groups.map(function (g) {
+      var has = isObj(ov.pack) && ov.pack[g] != null && ov.pack[g] !== '';
+      return '<label class="pc-qi"><i class="pc-tp">裝</i><span title="' + esc(GROUP_LABEL[g]) + '">' + esc(GROUP_SHORT[g]) + '</span><input type="number" min="0" step="1" inputmode="numeric" class="' + (has ? 'pc-fixed' : '') + '" data-pq="pack" data-date="' + d + '" data-key="' + g + '" value="' + R.packG[g][i] + '" aria-label="' + md(d) + ' 裝 ' + esc(GROUP_LABEL[g]) + '"></label>';
+    }).join('');
+    h += '<details class="pc-adj" data-adj="' + d + '"' + (view.adj[d] ? ' open' : '') + '><summary>調整數量' + (nAdj ? '<b class="pc-adjn">已改 ' + nAdj + '</b>' : '') + '</summary>' + rowsA + '<div class="small">金框＝手動；清空＝改回系統建議</div></details>';
     return h + '</div>';
   }
 
@@ -579,7 +640,7 @@
     }).join('');
     var mats = '<div class="pc-sub"><b>要折的盒子（勾選＝排進行事曆）</b><div class="tablewrap"><table class="x-table pc-mset"><thead><tr><th>包材（這次禮盒配方用到的）</th><th>折一個幾秒</th><th>計件單價</th></tr></thead><tbody>' + (mrows || '<tr><td colspan="3">目前沒有禮盒有預估量</td></tr>') + '</tbody></table></div></div>';
     var hol = '<div class="pc-sub"><b>放假日（不出勤）</b><p class="small" style="margin:2px 0 6px">一行一天：日期 名稱（例：2027-02-05 除夕）。週六、週日一定不排。</p><textarea data-pp="holidayText" rows="5" class="pc-hol-text">' + esc(holidayText(p, R.start)) + '</textarea></div>';
-    var btns = '<div class="pc-btns"><button type="button" class="btn gray" data-act="reset-days">每天人數、時數全部改回系統建議</button><button type="button" class="btn gray" data-act="reset-params">設定全部改回預設</button></div>';
+    var btns = '<div class="pc-btns"><button type="button" class="btn gray" data-act="reset-days">每天人數、時數、折盒裝盒數量全部改回系統建議</button><button type="button" class="btn gray" data-act="reset-params">設定全部改回預設</button></div>';
     return '<details class="pc-set"' + (view.open ? ' open' : '') + '><summary>設定（時數、比例、單價、秒數、放假日、要折的盒子）</summary>' + form + packSec + mats + hol + btns + '</details>';
   }
 
@@ -603,8 +664,10 @@
       { label: '折盒進度', value: pg.foldPct + '%', tone: pg.tf ? (pg.foldPct >= 100 ? 'ok' : 'info') : 'muted', sub: '實際 ' + fmt(pg.df) + '／' + fmt(pg.tf) + ' 個' },
       { label: '裝盒進度', value: pg.packPct + '%', tone: pg.tp ? (pg.packPct >= 100 ? 'ok' : 'info') : 'muted', sub: '實際 ' + fmt(pg.dp) + '／' + fmt(pg.tp) + ' 盒' }
     ]);
-    var warnBanner = t.warnDays ? X.ui.banner('bad', '有 ' + t.warnDays + ' 天人力不夠（行事曆紅字）：請在那幾天或前幾天加人、加時數，或把人數改回系統建議。') :
-      (sim.unplaced > 0 ? X.ui.banner('warn', '還有 ' + fmt(sim.unplaced) + ' 個盒子排不進去，請加人或加時數。') : '');
+    var diffTxt = Object.keys(R.packDiff || {}).map(function (g) { return GROUP_LABEL[g] + '排定的總量比需求' + (R.packDiff[g] > 0 ? '多 ' : '少 ') + fmt(Math.abs(R.packDiff[g])) + ' 盒'; }).join('、');
+    var diffBanner = diffTxt ? X.ui.banner('warn', '你手動改的裝盒量讓總量和預估需求不一樣：' + esc(diffTxt) + '。要調整請改其他天的裝盒量，或清空改回系統建議。') : '';
+    var warnBanner = diffBanner + (t.warnDays ? X.ui.banner('bad', '有 ' + t.warnDays + ' 天人力不夠（行事曆紅字）：請在那幾天或前幾天加人、加時數，或把人數改回系統建議。') :
+      (sim.unplaced > 0 ? X.ui.banner('warn', '還有 ' + fmt(sim.unplaced) + ' 個盒子排不進去，請加人或加時數。') : ''));
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
@@ -621,11 +684,11 @@
   function saveAndRender(el, mutate) {
     var o = X.ensure('packCal');
     mutate(o);
-    var a = document.activeElement, key = a && a.dataset ? (a.dataset.pc ? 'pc|' + a.dataset.pc + '|' + a.dataset.date : (a.dataset.ac ? 'ac|' + a.dataset.ac + '|' + a.dataset.date + '|' + a.dataset.key : (a.dataset.pp ? 'pp|' + a.dataset.pp : ''))) : '';
+    var a = document.activeElement, key = a && a.dataset ? (a.dataset.pc ? 'pc|' + a.dataset.pc + '|' + a.dataset.date : (a.dataset.pq ? 'pq|' + a.dataset.pq + '|' + a.dataset.date + '|' + a.dataset.key : a.dataset.ac ? 'ac|' + a.dataset.ac + '|' + a.dataset.date + '|' + a.dataset.key : (a.dataset.pp ? 'pp|' + a.dataset.pp : ''))) : '';
     X.save({ silent: true });
     render(el);
     if (key) {
-      var parts = key.split('|'), sel = parts[0] === 'pc' ? '[data-pc="' + parts[1] + '"][data-date="' + parts[2] + '"]' : (parts[0] === 'ac' ? '[data-ac="' + parts[1] + '"][data-date="' + parts[2] + '"][data-key="' + parts[3] + '"]' : '[data-pp="' + parts[1] + '"]'), n = el.querySelector(sel);
+      var parts = key.split('|'), sel = parts[0] === 'pc' ? '[data-pc="' + parts[1] + '"][data-date="' + parts[2] + '"]' : (parts[0] === 'pq' ? '[data-pq="' + parts[1] + '"][data-date="' + parts[2] + '"][data-key="' + parts[3] + '"]' : parts[0] === 'ac' ? '[data-ac="' + parts[1] + '"][data-date="' + parts[2] + '"][data-key="' + parts[3] + '"]' : '[data-pp="' + parts[1] + '"]'), n = el.querySelector(sel);
       if (n) try { n.focus(); } catch (e) {}
     }
   }
@@ -635,6 +698,16 @@
   }
   function onChange(el, e) {
     var t = e.target;
+    if (t.dataset.pq) { // 每天想安排的折盒、裝盒數量
+      var qk = t.dataset.pq, qdate = t.dataset.date, qkey = t.dataset.key, qraw = String(t.value).trim(), qv = qraw === '' ? null : Math.max(0, Math.round(num(qraw)));
+      saveAndRender(el, function (o) {
+        var days = isObj(o.days) ? o.days : (o.days = {}), d = isObj(days[qdate]) ? days[qdate] : (days[qdate] = {}), m = isObj(d[qk]) ? d[qk] : (d[qk] = {});
+        if (qv == null) delete m[qkey]; else m[qkey] = qv;
+        if (!Object.keys(m).length) delete d[qk];
+        if (!Object.keys(d).length) delete days[qdate];
+      });
+      return;
+    }
     if (t.dataset.ac) { // 實際折盒量、實際裝盒量
       var kind = t.dataset.ac, adate = t.dataset.date, akey = t.dataset.key, araw = String(t.value).trim(), av = araw === '' ? null : Math.max(0, Math.round(num(araw) * 10) / 10);
       saveAndRender(el, function (o) {
@@ -690,7 +763,7 @@
     if (!b) return;
     var act = b.dataset.act;
     if (act === 'reset-days') {
-      if (!confirm('每天改過的人數、時數全部清掉，改回系統建議？')) return;
+      if (!confirm('每天改過的人數、時數、折盒量、裝盒量全部清掉，改回系統建議？')) return;
       saveAndRender(el, function (o) { delete o.days; });
       X.toast('已改回系統建議');
     } else if (act === 'reset-params') {
@@ -708,10 +781,10 @@
   function bind(el) {
     if (el._pcBound) return;
     el._pcBound = true;
-    el.addEventListener('change', function (e) { if (e.target.closest('[data-pc],[data-pp],[data-ps],[data-pm],[data-ac]')) onChange(el, e); });
+    el.addEventListener('change', function (e) { if (e.target.closest('[data-pc],[data-pp],[data-ps],[data-pm],[data-ac],[data-pq]')) onChange(el, e); });
     el.addEventListener('click', function (e) { onClick(el, e); });
-    el.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('pc-set')) view.open = e.target.open; }, true);
-    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input[data-pc],input[data-pp],input[data-ps],input[data-pm],input[data-ac]')) e.target.blur(); });
+    el.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('pc-set')) view.open = e.target.open; if (e.target.classList && e.target.classList.contains('pc-adj')) view.adj[e.target.dataset.adj] = e.target.open; }, true);
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input[data-pc],input[data-pp],input[data-ps],input[data-pm],input[data-ac],input[data-pq]')) e.target.blur(); });
   }
 
   // ---------- 列印一頁版 ----------
