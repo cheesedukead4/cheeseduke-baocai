@@ -911,11 +911,20 @@
       '</body></html>';
   }
 
+  // 給「作業水管圖」讀的現況摘要（只讀）
+  function summary() {
+    try {
+      var R = build(), pd = progressData(R), today = X.today(), i = R.dates.indexOf(today), tf = 0, tp = 0;
+      if (i >= 0) { R.sim.days[i].fold.forEach(function (q) { tf += q; }); R.groups.forEach(function (g) { tp += R.packG[g][i]; }); }
+      return { ok: true, days: R.tot.days, warnDays: R.tot.warnDays, todayFold: Math.round(tf), todayPack: Math.round(tp), foldTarget: pd.tf, packTarget: pd.tp, foldDone: pd.df, packDone: pd.dp, foldPct: pd.foldPct, packPct: pd.packPct, learned: Object.keys(LEARN).length };
+    } catch (e) { return { ok: false }; }
+  }
+
   X.registerPage({
     id: 'xPackCal', group: 'plan', order: 26, stage: 'beta',
     title: '折盒裝盒行事曆', sub: '依業績預估與已折盒庫存，排每天要幾個人、折多少、裝多少（每天人數、時數可改）',
     icon: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h3v3h-3z"/>',
     render: function (el) { render(el); },
-    _fn: { simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
+    _fn: { summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
   });
 })(window.CMSX);

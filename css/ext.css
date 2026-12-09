@@ -538,3 +538,53 @@ td .pc-bar{display:inline-block;width:110px;vertical-align:middle;margin-right:6
 .pc-qi i{flex:none}
 .pc-qi span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc-qi input{width:64px;text-align:right;padding:2px 4px;border:1px solid #cfd8c8;border-radius:6px;font:inherit}
+
+/* 作業水管圖（xFlow） */
+.fl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.fl-svg{width:100%;min-width:820px;height:auto;display:block}
+.fl-colh{font-size:15px;font-weight:700}
+.fl-node{cursor:pointer;outline:none}
+.fl-node rect:first-child{fill:#fff;stroke-width:1.5}
+.fl-node:hover rect:first-child,.fl-node:focus rect:first-child,.fl-node.fl-on rect:first-child{fill:#f5f9f6;stroke-width:3}
+.fl-nt{font-size:14px;font-weight:700;fill:#1a2b20}
+.fl-nm{font-size:12px;fill:#555}
+.fl-nm-ok{color:#2e7d32;fill:#2e7d32}
+.fl-nm-warn{color:#b26a00;fill:#b26a00;font-weight:600}
+.fl-nm-none{color:#8a8f94;fill:#8a8f94}
+.fl-dot{fill:#9aa0a6;display:inline-block;width:10px;height:10px;border-radius:50%;background:#9aa0a6;vertical-align:middle}
+svg .fl-dot{background:none}
+.fl-dot-ok{fill:#2e7d32;background:#2e7d32}
+.fl-dot-warn{fill:#d98a00;background:#d98a00}
+.fl-dot-none{fill:#c4c8cc;background:#c4c8cc}
+.fl-pipe{cursor:pointer}
+.fl-pipe .fl-hit{fill:none;stroke:transparent;stroke-width:16}
+.fl-pipe .fl-body{fill:none;stroke-width:9;stroke-linecap:round;opacity:.9}
+.fl-pipe .fl-flow{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:2 12;animation:flflow 1.2s linear infinite}
+.fl-semi .fl-body{opacity:.85;stroke-dasharray:14 7}
+.fl-semi .fl-flow{animation-duration:2.4s}
+.fl-todo .fl-body{stroke-width:4;stroke-dasharray:3 8;opacity:.9}
+.fl-todo .fl-flow{animation:none;stroke-dasharray:none;stroke-width:0}
+.fl-dim{opacity:.18}
+.fl-on .fl-body{stroke-width:12;opacity:1}
+.fl-todo.fl-on .fl-body{stroke-width:6}
+.fl-plus{cursor:pointer}
+.fl-plus circle{fill:#fff;stroke:#9aa0a6;stroke-width:2}
+.fl-plus text{font-size:15px;font-weight:700;fill:#6b7176}
+@keyframes flflow{to{stroke-dashoffset:-14}}
+@media (prefers-reduced-motion:reduce){.fl-pipe .fl-flow{animation:none}}
+.fl-legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:#555;margin-bottom:8px;align-items:center}
+.fl-legend span{display:inline-flex;align-items:center;gap:5px}
+.fl-lg{display:inline-block;width:26px;height:0;border-top:5px solid #2e7d32;border-radius:3px}
+.fl-lg-semi{border-top:5px dashed #d98a00}
+.fl-lg-todo{border-top:4px dotted #9aa0a6}
+.fl-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+@media (max-width:900px){.fl-grid{grid-template-columns:1fr}}
+.fl-list{margin:0;padding-left:18px}
+.fl-list li{margin:0 0 10px}
+.fl-dl ul{margin:4px 0 8px;padding-left:18px}
+.fl-dl li{margin:4px 0}
+.fl-mini{padding:2px 8px;font-size:12px;margin-left:4px}
+.fl-k{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;color:#fff;background:#9aa0a6}
+.fl-k-auto{background:#2e7d32}
+.fl-k-semi{background:#d98a00}
+.fl-dh{margin-bottom:4px}
