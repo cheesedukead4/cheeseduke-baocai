@@ -19,6 +19,7 @@
  *   有缺盒、折不完就從缺的那天往前、優先補折日加人；最後把用不到的人數扣掉）。改過的天（金框）固定不動，清空就改回建議。
  * 資料：db.packCal（見 ext-core.js）＝ { params: 參數, days: { 'YYYY-MM-DD': { people, hours } } }，所有人看到的一樣；
  *   只寫 packCal，不影響庫存、叫貨等其他計算。
+ * 蛋捲總需求固定（2026-12-10）：設定 eggTotal（盒）＝蛋捲各批加總調成這個數字（多的從最早批扣、少的補最後一批）；0＝不調整。
  * 只排哪天以後到貨的批次（2026-12-09）：設定 fromArr（YYYY-MM-DD）＝到貨日早於這天的批次不排、也不算進總需求／進度的目標；空白＝全部。
  * 折盒效率自動學習（2026-12-08）：「折盒」頁登記折盒時有填人員、起訖時間的場次（movements.workMin），會換算每種盒子實際折一個要幾秒，
  *   用這個取代預設／手填前的秒數去排行事曆（沒手動填秒數的盒子才套用；樣本少時和預設秒數加權平均，樣本越多越相信實際；太短、離譜的場次不算）。
@@ -43,7 +44,7 @@
   var GROUP_SHORT = { egg10: '蛋捲', box8: '費雪8入', box5: '費雪5入', other: '其他' };
   var DIRECT = ['jingzhan', 'a11']; // 直送門市：京站、A11（蛋捲）
   var FIXED_HOLIDAYS = [['01-01', '元旦'], ['02-28', '和平紀念日'], ['04-04', '兒童節'], ['05-01', '勞動節'], ['09-28', '教師節'], ['10-10', '國慶日'], ['10-25', '臺灣光復節'], ['12-25', '行憲紀念日']];
-  var DEF = { fromArr: '', actFrom: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
+  var DEF = { eggTotal: 0, fromArr: '', actFrom: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
   var DEF_PACK_SEC = { egg10: 30, box8: 30, box5: 30, other: 30 };
   var MIN_BLOCK = 10; // 一次至少折幾個（不到又不是剛好折完就不排）
 
@@ -232,6 +233,16 @@
         entries.push({ pid: pid, ws: ws, arr: arrivalOf(ws), qty: q });
       });
     });
+    // 蛋捲總需求固定成 eggTotal 盒：比預估多的，從最早到貨的批次開始扣；比預估少的，補在最後到貨的批次（0＝不調整）
+    var want = Math.round(num(p.eggTotal));
+    if (want > 0) {
+      var eg = entries.filter(function (e) { return gifts[e.pid] && gifts[e.pid].egg; }).sort(function (a, b) { return a.arr < b.arr ? -1 : (a.arr > b.arr ? 1 : 0); });
+      var cur = eg.reduce(function (t, e) { return t + e.qty; }, 0), diff = cur - want;
+      if (diff > 0) {
+        eg.forEach(function (e) { if (diff <= 0) return; var cut = Math.min(e.qty, diff); e.qty -= cut; diff -= cut; });
+        entries = entries.filter(function (e) { return e.qty > 0; });
+      } else if (diff < 0 && eg.length) eg[eg.length - 1].qty += -diff;
+    }
     return { gifts: gifts, entries: entries, matById: matById };
   }
 
@@ -689,6 +700,7 @@
     var form = '<div class="x-form">' +
       inp('start', '行事曆從哪天開始', validDate(p.start) ? p.start : R.start, 'date', '', '空白或比今天早＝從今天開始') +
       inp('actFrom', '實際折盒：只算這天（含）以後的折盒頁登記', validDate(p.actFrom) ? p.actFrom : '', 'date', '', '空白＝折盒頁所有登記都算進進度；如果舊檔期的折盒也在裡面，填這次開始折盒的日期') +
+      inp('eggTotal', '蛋捲總需求固定為（盒）', num(p.eggTotal) > 0 ? p.eggTotal : '', 'number', '1', '空白＝照業績預估；填了就把蛋捲總需求調成這個數字：比預估多的從最早到貨的批次扣，比預估少的補在最後一批') +
       inp('fromArr', '只排這天（含）以後到貨的批次', validDate(p.fromArr) ? p.fromArr : '', 'date', '', '空白＝全部；之前到貨、已經折裝好或不歸這裡處理的批次就不排、也不算進總需求') +
       inp('hours', '每人每天工時（預設，小時）', p.hours, 'number', '0.5') +
       inp('base', '先折期間每天至少幾人', p.base, 'number', '1') +

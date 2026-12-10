@@ -101,7 +101,7 @@
     packCal: {
       label: '折盒裝盒行事曆', type: 'object',
       fields: {
-        params: '設定（只存改過的）：{ fromArr 只排這天以後到貨的批次, actFrom 實際折盒只算這天以後的折盒頁登記, learn 折盒秒數依實際折盒紀錄自動調整（預設開）, learnDays 看最近幾天的紀錄（預設 60）, start 行事曆開始日, hours 每人每天時數, base 先折期間每天至少幾人, p1End 先折期限, ratio 先折比例 %, reserveStart 補折開始日, lookahead 急需往後看幾個工作天, priceFold／pricePack 計件單價, scrap 折盒報廢率 %, err 裝盒錯誤率 %, pctEgg／pctFee 裝盒量＝預估的幾 %, direct 蛋捲扣直送門市, useGiftStock 扣禮盒現貨, packSec { egg10, box8, box5, other } 裝一盒幾秒, mats { 包材 id: { on 要不要折, sec 折一個幾秒, price 計件單價 } }, holidayText 放假日（一行一天） }',
+        params: '設定（只存改過的）：{ eggTotal 蛋捲總需求固定盒數, fromArr 只排這天以後到貨的批次, actFrom 實際折盒只算這天以後的折盒頁登記, learn 折盒秒數依實際折盒紀錄自動調整（預設開）, learnDays 看最近幾天的紀錄（預設 60）, start 行事曆開始日, hours 每人每天時數, base 先折期間每天至少幾人, p1End 先折期限, ratio 先折比例 %, reserveStart 補折開始日, lookahead 急需往後看幾個工作天, priceFold／pricePack 計件單價, scrap 折盒報廢率 %, err 裝盒錯誤率 %, pctEgg／pctFee 裝盒量＝預估的幾 %, direct 蛋捲扣直送門市, useGiftStock 扣禮盒現貨, packSec { egg10, box8, box5, other } 裝一盒幾秒, mats { 包材 id: { on 要不要折, sec 折一個幾秒, price 計件單價 } }, holidayText 放假日（一行一天） }',
         days: "{ 'YYYY-MM-DD': { people 人數, hours 每人時數, fold: { 包材 id: 個數 }, pack: { 禮盒種類: 盒數 } } }：這一天手動改過的人數、時數、每種盒子要折幾個、每種禮盒要裝幾盒（沒有＝用系統建議、預設時數）",
         actual: "{ 'YYYY-MM-DD': { fold: { 包材 id: 實際折了幾個 }, pack: { 禮盒種類(egg10|box8|box5|other): 實際裝了幾盒 } } }：每天實際折盒量、裝盒量（只是記錄，用來算進度與實際計件，不影響排程與庫存）"
       }
