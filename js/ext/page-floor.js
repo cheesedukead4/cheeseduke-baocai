@@ -3,7 +3,7 @@
  *  - 快速輸入分成兩個步驟（daily，需管理員，可分別開放給人員）→ movements：
  *      xQuickFold 折盒（物管）：折盒、折盒NG
  *      xQuickStock 進貨與使用（倉管）：進貨、使用、使用NG
- *    只能登記「今天」；今天的紀錄大家都可以修改數量／備註或撤銷，超過當天就鎖定（只能查看）。紀錄區可以選日期查詢。
+ *    只能登記「今天」；今天和昨天的紀錄大家都可以修改數量／備註或撤銷（EDIT_BACK_DAYS），再早的就鎖定（只能查看）。紀錄區可以選日期查詢。
  *    每次修改、撤銷都會寫進 db.movementLog（只增不改的修改歷程：時間、修改人、修改前後），紀錄區下方「修改歷程」可以追查。
  *  - xStocktake  盤點（daily，beta）：stocktakes
  *  - 裝盒回報（xPacking）2026-10-15 取消：頁面不再註冊（選單看不到），以前的 packRecords 紀錄保留但不再扣庫存；
@@ -58,6 +58,14 @@
     return ymd(new Date(p[0], p[1] - 1, p[2] + num(delta)));
   }
   function shortDate(v) { var p = String(v || '').split('-'); return p.length === 3 ? Number(p[1]) + '/' + Number(p[2]) : String(v || ''); }
+  // 可以修改、撤銷的日子：今天，加上前 EDIT_BACK_DAYS 天（預設 1＝昨天）；登記新紀錄仍然只能登記今天
+  var EDIT_BACK_DAYS = 1;
+  function editableDate(d) {
+    if (!isDate(d)) return false;
+    var back = Math.round((new Date(X.today()) - new Date(d)) / 86400000);
+    return back >= 0 && back <= EDIT_BACK_DAYS;
+  }
+  function lockWhy(d) { return '已超過可修改的日子（只能改今天和昨天），這筆紀錄已鎖定'; }
   function slashDate(v) { return String(v || '').replace(/-/g, '/'); }
   function hhmm(ms) { if (!ms) return ''; var d = new Date(Number(ms)); return isNaN(d.getTime()) ? '' : pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
   function typeLabel(k) { return TYPES[k] ? TYPES[k].label : (k || '未知'); }
@@ -440,13 +448,13 @@
   }
   function voidBatch(key, batchId, what) {
     var recs = X.ensure(key).filter(function (r) { return isObj(r) && r.batchId && sameId(r.batchId, batchId) && r.voided !== true; });
-    if (key === 'movements' && recs.some(function (r) { return r.date !== X.today(); })) { X.toast('已超過當日，這批紀錄已鎖定，不能撤銷'); return false; }
+    if (key === 'movements' && recs.some(function (r) { return !editableDate(r.date); })) { X.toast(lockWhy() + '，不能撤銷'); return false; }
     var lk = key === 'movements' ? linkedRecs(recs) : [];
     return applyVoid(recs.concat(lk), recs.length > 1 ? '要撤銷這一批 ' + recs.length + ' 筆' + what + '嗎？' + (lk.length ? '\n（連動自動登記的 ' + lk.length + ' 筆也會一起撤銷）' : '') : '要撤銷這筆' + what + '嗎？' + (lk.length ? '\n（連動自動登記的 ' + lk.length + ' 筆也會一起撤銷）' : ''), key);
   }
   function voidOne(key, id, what) {
     var rec = X.ensure(key).find(function (r) { return isObj(r) && sameId(r.id, id); });
-    if (key === 'movements' && rec && rec.date !== X.today()) { X.toast('已超過當日，這筆紀錄已鎖定，不能撤銷'); return false; }
+    if (key === 'movements' && rec && !editableDate(rec.date)) { X.toast(lockWhy() + '，不能撤銷'); return false; }
     if (rec && rec.auto === true) { X.toast('這是連動自動登記的紀錄，請撤銷來源那筆'); return false; }
     var one = rec && rec.voided !== true ? [rec] : [], lk1 = key === 'movements' ? linkedRecs(one) : [];
     return applyVoid(one.concat(lk1), '要撤銷這筆' + what + '嗎？' + (lk1.length ? '\n（連動自動登記的 ' + lk1.length + ' 筆也會一起撤銷）' : ''), key);
@@ -1195,14 +1203,14 @@
   function renderQeRecords(el, all, d, sums) {
     var box = q$(el, '[data-box="qe-records"]');
     if (!box) return;
-    var open = openKeys(box), isToday = d === X.today(), locked = !isToday;
+    var open = openKeys(box), isToday = d === X.today(), locked = !editableDate(d);
     var mine = function (r) { return TYPE_KEYS.indexOf(r.type) >= 0; };
     var batches = groupBatches(dayRecords(all, d).filter(mine));
     var o = { unit: QE_BATCH.unit, count: QE_BATCH.count, item: QE_BATCH.item, line: QE_BATCH.line, locked: locked, edit: true };
-    var body = (locked ? X.ui.banner('info', slashDate(d) + ' 已經過去了，這一天的紀錄已<b>鎖定</b>，只能查看，不能修改或撤銷。') : '') +
+    var body = (locked ? X.ui.banner('info', slashDate(d) + ' 已經過去了，這一天的紀錄已<b>鎖定</b>（只能改今天和昨天），只能查看，不能修改或撤銷。') : '') +
       (batches.length
         ? '<div class="x-qe-batches">' + batches.map(function (g) { return batchHtml('x-qe', g, open, o); }).join('') + '</div>' +
-          '<p class="small" style="margin:10px 0 0">同一次送出的算一批。' + (locked ? '' : '今天的紀錄可以按「修改」改數量或備註，也可以「撤銷」（撤銷的紀錄會保留並加上刪除線，不再計算）；') + '<b>超過當天就會鎖定，不能再修改。</b></p>'
+          '<p class="small" style="margin:10px 0 0">同一次送出的算一批。' + (locked ? '' : '今天和昨天的紀錄可以按「修改」改數量或備註，也可以「撤銷」（撤銷的紀錄會保留並加上刪除線，不再計算）；') + '<b>超過昨天就會鎖定，不能再修改。</b></p>'
         : X.ui.empty(isToday ? '今天還沒有登記' : '這一天沒有登記'));
     var cols = [{ label: '包材', render: function (r) { return wrapText(X.materialLabel(r.materialId)); } }].concat(TYPE_KEYS.map(function (k) {
       return { label: TYPES[k].label, num: true, render: function (r) { return r[k] ? esc(fmt(r[k], 2)) : muted('—'); } };
@@ -1211,11 +1219,11 @@
     var btn = function (act, text) { return '<button type="button" class="btn gray" data-act="' + act + '" style="min-height:34px;padding:4px 10px">' + text + '</button>'; };
     var ctrl = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end">' + btn('view-prev', '前一天') +
       '<input type="date" data-qe="view" aria-label="查詢日期" value="' + esc(d) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit">' + btn('view-next', '後一天') +
-      (isToday ? X.ui.tag('今天（可修改）', 'info') : btn('view-today', '回到今天') + X.ui.tag('已鎖定', 'muted')) + '</div>';
+      (isToday ? X.ui.tag('今天（可修改）', 'info') : btn('view-today', '回到今天') + (locked ? X.ui.tag('已鎖定', 'muted') : X.ui.tag('昨天（可修改）', 'warn'))) + '</div>';
     box.innerHTML = X.ui.card('這一天的紀錄（' + cfg.short + '）', body, ctrl) +
       logCard(d) +
       X.ui.card('這一天各包材小計（' + cfg.short + '）', X.ui.table(cols, rowsMine, { empty: '這一天還沒有登記' }) +
-        '<p class="small" style="margin:8px 0 0">已撤銷的不算。這些數量都已經算進首頁的包材庫存（進貨加未折盒；折盒從未折盒移到已折盒；使用、使用NG 扣已折盒；折盒NG 扣未折盒）。</p>', slashDate(d) + (isToday ? ' 今天' : ' 已鎖定'));
+        '<p class="small" style="margin:8px 0 0">已撤銷的不算。這些數量都已經算進首頁的包材庫存（進貨加未折盒；折盒從未折盒移到已折盒；使用、使用NG 扣已折盒；折盒NG 扣未折盒）。</p>', slashDate(d) + (isToday ? ' 今天' : (locked ? ' 已鎖定' : ' 昨天')));
   }
 
   // 修改歷程（追查用）：這一天的紀錄被修改、撤銷的每一次，只增不改，鎖定的日子也查得到
@@ -1238,7 +1246,7 @@
       { label: '修改前 → 修改後', render: function (e) { return '<span style="white-space:normal">' + (e.action === 'void' ? esc(change(e)) : change(e)) + '</span>'; } }
     ];
     return X.ui.card('修改歷程（追查用，' + rows.length + ' 筆）', X.ui.table(cols, rows, { empty: '這一天沒有人修改或撤銷過紀錄' }) +
-      '<p class="small" style="margin:8px 0 0">每次修改、撤銷都會留下時間、修改人和修改前後的內容，不能刪除或更改；超過當天鎖定後，歷程仍然查得到。</p>', slashDate(d));
+      '<p class="small" style="margin:8px 0 0">每次修改、撤銷都會留下時間、修改人和修改前後的內容，不能刪除或更改；超過昨天鎖定後，歷程仍然查得到。</p>', slashDate(d));
   }
 
   // 修改今天的一筆紀錄（數量、備註）；超過當天就鎖定，不能改
@@ -1246,14 +1254,14 @@
     var rec = X.ensure('movements').find(function (r) { return isObj(r) && sameId(r.id, id); });
     if (!rec || rec.voided === true) return;
     if (rec.auto === true) { X.toast('這是連動自動登記的紀錄，請修改來源那筆'); return; }
-    if (rec.date !== X.today()) { X.toast('已超過當日，這筆紀錄已鎖定，不能修改'); refreshQuickEntry(el); return; }
+    if (!editableDate(rec.date)) { X.toast(lockWhy() + '，不能修改'); refreshQuickEntry(el); return; }
     X.ui.dialog('修改：' + nameOfMaterial(rec.materialId) + ' ' + typeLabel(rec.type), [
       { name: 'qty', label: '數量（' + typeLabel(rec.type) + '）', type: 'number', value: rec.qty, min: 1, step: 1, required: true },
       { name: 'note', label: '備註', type: 'text', value: rec.note || '' }
     ], function (f) {
       var p = parseQty(f.qty == null ? '' : String(f.qty));
       if (p.empty || p.bad || !(p.qty > 0)) { X.toast('數量要是 1 以上的整數；要取消這筆請用「撤銷」'); return false; }
-      if (rec.date !== X.today()) { X.toast('已超過當日，這筆紀錄已鎖定，不能修改'); return false; }
+      if (!editableDate(rec.date)) { X.toast(lockWhy() + '，不能修改'); return false; }
       var old = { qty: rec.qty, note: rec.note, editedAt: rec.editedAt, editedBy: rec.editedBy };
       var newNote = String(f.note || '').trim().slice(0, 100);
       if (p.qty === old.qty && newNote === String(old.note || '')) { X.toast('內容沒有改變'); return; }
@@ -1406,11 +1414,11 @@
   }
   var renderQuickFold = makeQuick({
     types: ['fold', 'foldNg', 'inNg'], short: '折盒', dept: true, hideable: true, title: '步驟一：折盒（物管）',
-    intro: '步驟一（物管使用）：登記今天折盒（折盒完成）、折盒NG（折壞）和進貨NG（廠商送來就不良）。每種包材有「折盒、折盒NG、進貨NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。進貨、使用、使用NG 在「進貨與使用」。只能登記今天；今天的紀錄可以修改，超過當天就鎖定。'
+    intro: '步驟一（物管使用）：登記今天折盒（折盒完成）、折盒NG（折壞）和進貨NG（廠商送來就不良）。每種包材有「折盒、折盒NG、進貨NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。進貨、使用、使用NG 在「進貨與使用」。只能登記今天；今天和昨天的紀錄可以修改，超過昨天就鎖定。'
   });
   var renderQuickStock = makeQuick({
     types: ['in', 'use', 'useNg'], short: '進貨與使用', title: '步驟二：進貨與使用（倉管）',
-    intro: '步驟二（倉管使用）：登記今天的進貨（廠商送來的未折盒）、使用（裝盒用掉已折盒）和使用NG（裝壞）。每種包材有「進貨、使用、使用NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。折盒、折盒NG 在「折盒」。只能登記今天；今天的紀錄可以修改，超過當天就鎖定。'
+    intro: '步驟二（倉管使用）：登記今天的進貨（廠商送來的未折盒）、使用（裝盒用掉已折盒）和使用NG（裝壞）。每種包材有「進貨、使用、使用NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。折盒、折盒NG 在「折盒」。只能登記今天；今天和昨天的紀錄可以修改，超過昨天就鎖定。'
   });
 
   // =====================================================================
@@ -1957,13 +1965,13 @@
   // =====================================================================
   X.registerPage({
     id: 'xQuickFold', group: 'daily', order: 10, stage: 'ready', admin: true,
-    title: '折盒', sub: '物管：折盒、折盒NG，只能登記今天，當天可修改',
+    title: '折盒', sub: '物管：折盒、折盒NG，只能登記今天，今天與昨天的紀錄可修改',
     icon: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7.5v7M8.5 11h7"/><path d="M10.5 18h3"/>',
     render: function (el) { renderQuickFold(el); }
   });
   X.registerPage({
     id: 'xQuickStock', group: 'daily', order: 11, stage: 'ready', admin: true,
-    title: '進貨與使用', sub: '倉管：進貨、使用、使用NG，只能登記今天，當天可修改',
+    title: '進貨與使用', sub: '倉管：進貨、使用、使用NG，只能登記今天，今天與昨天的紀錄可修改',
     icon: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M9 8h6M9 11.5h6M9 15h4"/>',
     render: function (el) { renderQuickStock(el); }
   });
