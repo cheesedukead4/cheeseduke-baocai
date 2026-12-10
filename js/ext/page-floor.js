@@ -603,7 +603,13 @@
   function makeQuick(cfg) {
     var TYPE_KEYS = cfg.types;
   // date：'' 代表今天；note：備註；vals[包材 id][類型]：輸入框裡的原始字串（頁面被整頁重畫時用來還原）
-  var qe = { view: '', note: '', dept: '', worker: '', effFrom: '', effTo: '', ngFrom: '', ngTo: '', ngDept: '', ngMat: '', from: '', to: '', auto: Object.create(null), vals: Object.create(null) };
+  var qe = { regBack: 0, view: '', note: '', dept: '', worker: '', effFrom: '', effTo: '', ngFrom: '', ngTo: '', ngDept: '', ngMat: '', from: '', to: '', auto: Object.create(null), vals: Object.create(null) };
+  // 登記日期：今天，或昨天補登（qe.regBack＝0 今天、1 昨天）
+  function regDate() { return shiftDate(X.today(), -(qe.regBack === 1 ? 1 : 0)); }
+  function regOptions() {
+    var t = X.today(), y = shiftDate(t, -1);
+    return '<option value="0"' + (qe.regBack === 1 ? '' : ' selected') + '>' + esc(slashDate(t)) + '（今天）</option><option value="1"' + (qe.regBack === 1 ? ' selected' : '') + '>' + esc(slashDate(y)) + '（昨天補登）</option>';
+  }
   try { if (cfg.dept) { qe.dept = localStorage.getItem('cms_fold_dept') || ''; qe.worker = localStorage.getItem('cms_fold_worker') || ''; } } catch (e) {}
 
   function qeTypeText(t) { return typeLabel(t); }
@@ -730,8 +736,8 @@
       html += '<div class="panel x-card x-qe-panel x-qe-n' + TYPE_KEYS.length + '">' +
         '<div class="x-card-head"><h2>' + esc(cfg.title) + '</h2></div>' +
         '<div class="x-qe-top"' + (cfg.dept ? ' style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end"' : '') + '>' +
-        '<div class="x-field"' + (cfg.dept ? ' style="margin:0;flex:0 0 160px"' : '') + '><span>' + (cfg.dept ? '登記日期（只能今天）' : '登記日期（只能登記今天）') + '</span>' +
-        '<input type="text" readonly data-qe="today" aria-label="登記日期" value="' + esc(slashDate(d)) + '（今天）" style="background:var(--surface-2)"></div>' +
+        '<div class="x-field"' + (cfg.dept ? ' style="margin:0;flex:0 0 160px"' : '') + '><span>' + '登記日期（今天或昨天補登）</span>' +
+        '<select data-qe="regday" aria-label="登記日期">' + regOptions() + '</select></div>' +
         '<div class="x-field"' + (cfg.dept ? ' style="margin:0;flex:1 1 180px" title="備註會套用到這次送出的每一筆"' : '') + '><span>' + (cfg.dept ? '備註（選填）' : '備註（選填，會套用到這次送出的每一筆）') + '</span>' +
         '<input type="text" data-qe="note" maxlength="100" placeholder="例：早班、A 倉" aria-label="備註" value="' + esc(qe.note) + '"></div>' +
         (cfg.dept ? '<div class="x-field" style="margin:0;flex:0 0 auto" title="這次是哪個部門折的，會套用到這次送出的每一筆"><span>折盒部門</span><div style="display:flex;gap:6px;align-items:center">' +
@@ -1155,6 +1161,7 @@
       var t = e.target;
       if (!t || !t.dataset) return;
       if (t.dataset.qe === 'view') setQeView(el, t.value);
+      else if (t.dataset.qe === 'regday') { qe.regBack = t.value === '1' ? 1 : 0; qe.view = keepDate(regDate()); refreshQuickEntry(el); }
       else if (t.dataset.qe === 'dept') { if (t.value === '__new__') addDeptDialog(el); else setDept(el, t.value); }
       else if (t.dataset.qe === 'tStart' || t.dataset.qe === 'tEnd') refreshWorkers(el);
       else if (t.dataset.qe === 'ngdept' || t.dataset.qe === 'ngmat') { qe[t.dataset.qe === 'ngdept' ? 'ngDept' : 'ngMat'] = t.value; updateNg(el); }
@@ -1177,15 +1184,15 @@
 
   // 依目前日期更新：日期提示、各列「已登記」小字、紀錄區、已填格數（輸入框本身不重畫）
   function refreshQuickEntry(el) {
-    var d = X.today(), vd = effDate(qe.view);
-    var td = q$(el, '[data-qe="today"]');
-    if (td) td.value = slashDate(d) + '（今天）';
+    var d = regDate(), vd = effDate(qe.view);
+    var td = q$(el, 'select[data-qe="regday"]');
+    if (td) td.innerHTML = regOptions();
     var all = list('movements');
     var sums = summarizeMovements(all, d, orderedMaterials()), byMid = Object.create(null);
     sums.forEach(function (s) { byMid[String(s.materialId)] = s; });
     q$$(el, '[data-box="qe-done"]').forEach(function (box) {
       var row = box.closest('[data-mid]'), s = row ? byMid[String(row.dataset.mid)] : null;
-      box.textContent = s ? '今天已登記：' +
+      box.textContent = s ? (qe.regBack === 1 ? '昨天已登記：' : '今天已登記：') +
         TYPE_KEYS.filter(function (k) { return s[k] > 0; }).map(function (k) { return TYPES[k].label + ' ' + fmt(s[k], 2); }).join('、') : '';
     });
     renderQeRecords(el, all, vd, summarizeMovements(all, vd, orderedMaterials()));
@@ -1332,7 +1339,7 @@
   }
 
   function submitQuick(el) {
-    var date = X.today(); // 只能登記今天（超過當天就鎖定，不能補登或修改）
+    var date = regDate(); // 登記今天，或昨天補登（再早的不能補登）
     var items = [], bad = [], rounded = 0, big = false;
     var warnQty = window.CMSRules ? CMSRules.get('quickEntryWarnQty') : 100000; // 多打 0 的提醒門檻：見「計算規則」
     q$$(el, 'input[data-mv]').forEach(function (inp) {
@@ -1375,7 +1382,7 @@
     });
     var msg = slashDate(date) + ' 共 ' + items.length + ' 筆：' + names.slice(0, 8).join('、') + (names.length > 8 ? ' 等 ' + names.length + ' 筆' : '');
     if (pending.length) msg += '\n\n連動自動登記 ' + pending.length + ' 筆：' + pending.map(function (x) { return (x.m.name || X.materialLabel(x.m)) + ' ' + typeLabel(x.l.toType) + ' ' + fmt(x.q); }).join('、');
-    if (date !== X.today()) msg += '\n\n注意：日期不是今天。';
+    if (date !== X.today()) msg += '\n\n注意：這是「昨天補登」，日期不是今天。';
     if (cfg.dept) msg += '\n折盒部門：' + (foldDept || '（未選）') + '\n折盒人員：' + (worker || '（未填）') + '\n起訖時間：' + (workMin ? tStart + '～' + tEnd + '（' + workMin + ' 分鐘）' : '（未填）');
     if (cfg.dept && (!foldDept || !worker || !workMin)) msg += '\n※ 部門、人員、起訖時間沒填齊，這次不會算進之後的效率統計。';
     if (note) msg += '\n備註：' + note;
@@ -1402,7 +1409,8 @@
     }
     if (!pushRecords('movements', recs)) return;
     // 送出成功：清空輸入，紀錄區切到這次的日期
-    qe.view = '';
+    qe.view = keepDate(date);
+    qe.regBack = 0; // 送出後登記日期回到今天，避免下一次誤登到昨天
     qe.note = '';
     if (noteEl) noteEl.value = '';
     clearQuick(el, false);
@@ -1414,11 +1422,11 @@
   }
   var renderQuickFold = makeQuick({
     types: ['fold', 'foldNg', 'inNg'], short: '折盒', dept: true, hideable: true, title: '步驟一：折盒（物管）',
-    intro: '步驟一（物管使用）：登記今天折盒（折盒完成）、折盒NG（折壞）和進貨NG（廠商送來就不良）。每種包材有「折盒、折盒NG、進貨NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。進貨、使用、使用NG 在「進貨與使用」。只能登記今天；今天和昨天的紀錄可以修改，超過昨天就鎖定。'
+    intro: '步驟一（物管使用）：登記今天折盒（折盒完成）、折盒NG（折壞）和進貨NG（廠商送來就不良）。每種包材有「折盒、折盒NG、進貨NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。進貨、使用、使用NG 在「進貨與使用」。登記日期可選今天，或昨天補登；今天和昨天的紀錄可以修改，超過昨天就鎖定。'
   });
   var renderQuickStock = makeQuick({
     types: ['in', 'use', 'useNg'], short: '進貨與使用', title: '步驟二：進貨與使用（倉管）',
-    intro: '步驟二（倉管使用）：登記今天的進貨（廠商送來的未折盒）、使用（裝盒用掉已折盒）和使用NG（裝壞）。每種包材有「進貨、使用、使用NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。折盒、折盒NG 在「折盒」。只能登記今天；今天和昨天的紀錄可以修改，超過昨天就鎖定。'
+    intro: '步驟二（倉管使用）：登記今天的進貨（廠商送來的未折盒）、使用（裝盒用掉已折盒）和使用NG（裝壞）。每種包材有「進貨、使用、使用NG」三格，有做的才填數量，沒做的留白，填完按最下面的「全部送出」。折盒、折盒NG 在「折盒」。登記日期可選今天，或昨天補登；今天和昨天的紀錄可以修改，超過昨天就鎖定。'
   });
 
   // =====================================================================
@@ -1965,13 +1973,13 @@
   // =====================================================================
   X.registerPage({
     id: 'xQuickFold', group: 'daily', order: 10, stage: 'ready', admin: true,
-    title: '折盒', sub: '物管：折盒、折盒NG，只能登記今天，今天與昨天的紀錄可修改',
+    title: '折盒', sub: '物管：折盒、折盒NG，可登記今天或昨天補登，今天與昨天的紀錄可修改',
     icon: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7.5v7M8.5 11h7"/><path d="M10.5 18h3"/>',
     render: function (el) { renderQuickFold(el); }
   });
   X.registerPage({
     id: 'xQuickStock', group: 'daily', order: 11, stage: 'ready', admin: true,
-    title: '進貨與使用', sub: '倉管：進貨、使用、使用NG，只能登記今天，今天與昨天的紀錄可修改',
+    title: '進貨與使用', sub: '倉管：進貨、使用、使用NG，可登記今天或昨天補登，今天與昨天的紀錄可修改',
     icon: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M9 8h6M9 11.5h6M9 15h4"/>',
     render: function (el) { renderQuickStock(el); }
   });
