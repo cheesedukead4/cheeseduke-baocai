@@ -588,3 +588,6 @@ svg .fl-dot{background:none}
 .fl-k-auto{background:#2e7d32}
 .fl-k-semi{background:#d98a00}
 .fl-dh{margin-bottom:4px}
+
+.pc-act td.pc-auto{background:#eef6f0;text-align:center;white-space:nowrap}
+.pc-act td.pc-auto small{display:block;font-size:10px;color:#2e7d32}

@@ -43,7 +43,7 @@
   var GROUP_SHORT = { egg10: '蛋捲', box8: '費雪8入', box5: '費雪5入', other: '其他' };
   var DIRECT = ['jingzhan', 'a11']; // 直送門市：京站、A11（蛋捲）
   var FIXED_HOLIDAYS = [['01-01', '元旦'], ['02-28', '和平紀念日'], ['04-04', '兒童節'], ['05-01', '勞動節'], ['09-28', '教師節'], ['10-10', '國慶日'], ['10-25', '臺灣光復節'], ['12-25', '行憲紀念日']];
-  var DEF = { fromArr: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
+  var DEF = { fromArr: '', actFrom: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
   var DEF_PACK_SEC = { egg10: 30, box8: 30, box5: 30, other: 30 };
   var MIN_BLOCK = 10; // 一次至少折幾個（不到又不是剛好折完就不排）
 
@@ -83,7 +83,31 @@
     return out;
   }
   // 實際折盒量、實際裝盒量：db.packCal.actual
-  function actStore() { var o = store().actual; return isObj(o) ? o : {}; }
+  // 實際折盒量＝「折盒」頁登記的折盒合計（沒撤銷的，依日期、包材加總）；某天某包材在折盒頁沒有登記時，才用手動填的數字（舊資料）
+  // 實際裝盒量＝手動填的（沒有登記來源）。設定 actFrom（YYYY-MM-DD）＝只算這天（含）以後的折盒登記；空白＝全部。
+  var _act = null;
+  function actReset() { _act = null; }
+  function actMerged() {
+    if (_act) return _act;
+    var man = isObj(store().actual) ? store().actual : {}, out = {}, auto = {}, from = store().params && validDate(store().params.actFrom) ? store().params.actFrom : '';
+    Object.keys(man).forEach(function (d) { var x = man[d]; if (!isObj(x)) return; out[d] = { fold: isObj(x.fold) ? Object.assign({}, x.fold) : {}, pack: isObj(x.pack) ? x.pack : {} }; });
+    var sums = {};
+    (X.get('movements') || []).forEach(function (r) {
+      if (!isObj(r) || r.voided === true || r.type !== 'fold') return;
+      var d = String(r.date || '').slice(0, 10);
+      if (!validDate(d) || (from && d < from)) return;
+      var k = d + '|' + r.materialId; sums[k] = (sums[k] || 0) + num(r.qty);
+    });
+    Object.keys(sums).forEach(function (k) {
+      var i = k.indexOf('|'), d = k.slice(0, i), id = k.slice(i + 1);
+      var o = out[d] || (out[d] = { fold: {}, pack: {} });
+      o.fold[id] = sums[k]; auto[k] = true;
+    });
+    _act = { store: out, auto: auto };
+    return _act;
+  }
+  function actStore() { return actMerged().store; }
+  function actAuto(d, id) { return !!actMerged().auto[d + '|' + id]; }
   function actVal(d, kind, key) { var x = actStore()[d]; x = isObj(x) && isObj(x[kind]) ? x[kind] : null; return x && x[key] != null && x[key] !== '' ? num(x[key]) : null; }
   function actSum(kind) {
     var out = {};
@@ -332,6 +356,7 @@
   // ---------- 組出整份行事曆 ----------
   function build() {
     var p = params(), today = X.today();
+    actReset();
     LEARN = learnFold(p);
     var start = validDate(p.start) && p.start > today ? p.start : today;
     var hol = parseHolidays(holidayText(p, start));
@@ -544,7 +569,8 @@
   function actualCard(R) {
     var pd = progressData(R), p = R.p, A = actStore(), set = {}, mk = {}, i;
     R.dates.forEach(function (d) { set[d] = 1; });
-    Object.keys(A).forEach(function (d) { set[d] = 1; });
+    var man = isObj(store().actual) ? store().actual : {}, recent = addDays(R.today, -45);
+    Object.keys(A).forEach(function (d) { if (d >= recent || man[d]) set[d] = 1; }); // 折盒頁登記很早以前的日期不全部列出來（進度合計仍然都算）
     set[R.today] = 1;
     (view.extra || []).forEach(function (d) { set[d] = 1; });
     var list = Object.keys(set).filter(validDate).sort();
@@ -558,6 +584,7 @@
       var cells = pd.mats.map(function (m) {
         var v = actVal(d, 'fold', m.id), plan = idx != null && mk[m.id] != null ? R.sim.days[idx].fold[mk[m.id]] : 0;
         if (v != null) { pay += v * price(m.id); sumF[m.id] = (sumF[m.id] || 0) + v; }
+        if (actAuto(d, m.id)) return '<td class="pc-auto" title="折盒頁登記的合計（要改請到「折盒」頁改登記）"><b>' + fmt(v) + '</b><small>折盒頁</small></td>';
         return '<td><input type="number" min="0" step="1" inputmode="numeric" data-ac="fold" data-date="' + d + '" data-key="' + esc(m.id) + '" value="' + (v != null ? esc(v) : '') + '" placeholder="' + (plan > 0 ? esc(plan) : '') + '" aria-label="' + md(d) + ' 實際折 ' + esc(m.name) + '">' + (plan > 0 ? '<div class="pc-plan">計畫 ' + fmt(plan) + '</div>' : '') + '</td>';
       }).join('') + pd.groups.map(function (g) {
         var v = actVal(d, 'pack', g.g), plan = idx != null && R.packG[g.g] ? R.packG[g.g][idx] : 0;
@@ -572,7 +599,7 @@
     return X.ui.card('每天實際（折盒、裝盒）',
       '<div class="pc-addrow"><label class="small">要補填別天：<input type="date" id="pcAcDate" value="' + esc(R.today) + '"></label><button type="button" class="btn gray" data-act="ac-add" style="min-height:32px">加入這一天</button></div>' +
       '<div class="tablewrap pc-acwrap"><table class="x-table pc-act"><thead>' + head + '</thead><tbody>' + rows + foot + '</tbody></table></div>' +
-      '<p class="small" style="margin:8px 0 0">每天填<b>實際折了幾個、裝了幾盒</b>（合格數），灰字是行事曆的計畫量；填完離開格子就存檔，大家看到的一樣。上面的進度與「計件資料」的實際欄都用這裡的數字。<b>只是記錄</b>，不會改變排程，也不會改庫存（庫存請照常在「折盒」頁登記）。不在行事曆上的日子（例如過去的日子）用上面的日期加入。</p>');
+      '<p class="small" style="margin:8px 0 0"><b>實際折盒＝「折盒」頁登記的折盒合計</b>（自動帶入，標「折盒頁」的格子不能在這裡改，要改請到「折盒」頁修改登記；折盒頁沒登記的那天、那個盒子，才可以手動填）。<b>實際裝盒</b>要在這裡填（合格數），灰字是行事曆的計畫量；填完離開格子就存檔，大家看到的一樣。上面的進度與「計件資料」的實際欄都用這裡的數字。<b>只是記錄</b>，不會改變排程，也不會改庫存。不在行事曆上的日子（例如過去的日子）用上面的日期加入。</p>');
   }
 
   function dayCell(R, d) {
@@ -661,6 +688,7 @@
     var chk = function (k, label, on) { return '<label class="x-check"><input type="checkbox" data-pp="' + k + '"' + (on ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
     var form = '<div class="x-form">' +
       inp('start', '行事曆從哪天開始', validDate(p.start) ? p.start : R.start, 'date', '', '空白或比今天早＝從今天開始') +
+      inp('actFrom', '實際折盒：只算這天（含）以後的折盒頁登記', validDate(p.actFrom) ? p.actFrom : '', 'date', '', '空白＝折盒頁所有登記都算進進度；如果舊檔期的折盒也在裡面，填這次開始折盒的日期') +
       inp('fromArr', '只排這天（含）以後到貨的批次', validDate(p.fromArr) ? p.fromArr : '', 'date', '', '空白＝全部；之前到貨、已經折裝好或不歸這裡處理的批次就不排、也不算進總需求') +
       inp('hours', '每人每天工時（預設，小時）', p.hours, 'number', '0.5') +
       inp('base', '先折期間每天至少幾人', p.base, 'number', '1') +
