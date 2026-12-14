@@ -595,7 +595,7 @@
       return '<tr><td>' + esc(m ? X.materialLabel(m) : mid) + '</td><td class="small">' + parts.join('<br>') + '</td><td class="num"><b>' + fmt(Math.ceil(tot - 1e-9)) + '</b></td></tr>';
     }).join('');
     var t2 = '<p class="small" style="margin:10px 0 4px"><b>再乘配方，得到各盒子「全檔期要用」</b></p><div class="tablewrap"><table class="x-table"><thead><tr><th>盒子</th><th>算式（禮盒採用盒數 × 每盒用量）</th><th class="num">全檔期要用（個）</th></tr></thead><tbody>' + mrows + '</tbody></table></div>';
-    return X.ui.card('全檔期要用：計算明細', '<details><summary class="small">展開看每個禮盒、每個批次的算法與數字（最上方的總需求、折盒頁的「今年預估需要」都是這裡的合計）</summary>' +
+    return X.ui.card('全檔期要用：計算明細', '<div style="margin:0 0 8px"><button type="button" class="btn primary" data-act="calc-xlsx">匯出 Excel（計算明細、各盒子要用、進度）</button></div><details><summary class="small">展開看每個禮盒、每個批次的算法與數字（最上方的總需求、折盒頁的「今年預估需要」都是這裡的合計）</summary>' +
       '<p class="small" style="margin:8px 0">算法：<b>每個禮盒每週的預估（各單位加總）</b> → 蛋捲<b>扣掉京站、A11 直送</b>' + (p.direct ? '' : '（目前設定：不扣）') + ' → <b>× 採購％</b>（蛋捲 ' + fmt(num(p.pctEgg), 0) + '%、費雪 ' + fmt(num(p.pctFee), 0) + '%）→ 進位成整數 = 本批盒數 → 依設定排除或調整 → <b>採用盒數</b>；各盒子個數 = 採用盒數 × 配方每盒用量。目前採用合計：' + esc(gtxt || '—') + '。</p>' + t1 + t2 + '</details>');
   }
   function progressCard(R) {
@@ -906,6 +906,7 @@
       render(el);
       var first = el.querySelector('[data-ac][data-date="' + dv + '"]'); if (first) { try { first.scrollIntoView({ block: 'center' }); first.focus(); } catch (x) {} }
     } else if (act === 'print') printOnePage();
+    else if (act === 'calc-xlsx') calcXlsx();
   }
   function bind(el) {
     if (el._pcBound) return;
@@ -917,6 +918,70 @@
   }
 
   // ---------- 列印一頁版 ----------
+  // 匯出 Excel：計算明細（每個禮盒、每批怎麼算）、各盒子全檔期要用（算式）、進度、設定
+  function calcXlsx() {
+    if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
+    var R = build(), src = R.src, p = R.p, tr = (src.trace || []).slice();
+    if (!tr.length) { X.toast('沒有可以匯出的資料（業績預估還沒填預估量）'); return; }
+    tr.sort(function (a, b) { return a.arr < b.arr ? -1 : (a.arr > b.arr ? 1 : String(a.pr.name).localeCompare(String(b.pr.name))); });
+    var HD = { bold: true, align: 'center', border: true, fill: 'D9D9D9' }, B = { border: true }, N = { border: true, align: 'right' }, TOT = { bold: true, border: true, align: 'right', fill: 'FFE699' };
+    var d0 = new Date(), pd = function (n) { return String(n).padStart(2, '0'); }, stamp = d0.getFullYear() + '-' + pd(d0.getMonth() + 1) + '-' + pd(d0.getDate());
+    var hd = function (arr) { return arr.map(function (t) { return { v: t, st: HD }; }); };
+    // ① 計算明細
+    var r1 = [[{ v: '全檔期要用：計算明細（製表 ' + stamp + '）', st: { bold: true, size: 16 } }], [{ v: '算法：預估合計（各單位）－扣直送（蛋捲：京站、A11）＝預估；預估×採購％，進位＝本批盒數；再依設定排除（只排哪天以後到貨）或調整（蛋捲總需求固定盒數）＝採用盒數', st: { color: '7F7F7F' } }], []];
+    r1.push(hd(['禮盒品號', '禮盒', '分類', '到貨日', '預估合計（各單位）', '扣直送', '預估', '採購％', '本批盒數', '調整', '採用盒數']));
+    var first = r1.length + 1;
+    tr.forEach(function (t) {
+      var use = t.entry ? t.entry.qty : 0, note = '';
+      if (t.skip) note = '到貨日早於 ' + t.arr.slice(5).replace('-', '/') + ' 之前的設定日，不排';
+      else if (t.entry && use !== t.q) note = '蛋捲總需求固定為 ' + src.eggTotal + ' 盒：' + (use < t.q ? '扣 ' + (t.q - use) : '補 ' + (use - t.q));
+      if (t.skip && validDate(p.fromArr)) note = '到貨日早於 ' + p.fromArr + '，不排';
+      r1.push([{ v: t.pr.code || '', st: B }, { v: t.pr.name || '', st: B }, { v: GROUP_LABEL[t.grp] || '', st: B }, { v: t.arr, st: B }, { v: Math.round(t.rawAll * 100) / 100, st: N }, { v: t.direct ? -t.direct : '', st: N }, { v: Math.round(t.est * 100) / 100, st: N }, { v: t.pct / 100, st: Object.assign({ numFmt: 9 }, N) }, { v: t.q, st: N }, { v: note, st: B }, { v: use, st: N }]);
+    });
+    var last = r1.length;
+    var sumV = { E: function (t) { return t.rawAll; }, F: function (t) { return -t.direct; }, G: function (t) { return t.est; }, I: function (t) { return t.q; }, K: function (t) { return t.entry ? t.entry.qty : 0; } };
+    var sumC = function (col) { return { v: Math.round(tr.reduce(function (a, t) { return a + sumV[col](t); }, 0) * 100) / 100, f: 'SUM(' + col + first + ':' + col + last + ')', st: TOT }; };
+    r1.push([{ v: '合計', st: Object.assign({}, TOT, { align: 'center' }) }, { v: '', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, sumC('E'), sumC('F'), sumC('G'), { v: '', st: TOT }, sumC('I'), { v: '', st: TOT }, sumC('K')]);
+    // ② 各盒子全檔期要用
+    var byMat = {};
+    Object.keys(src.gifts).forEach(function (pid) {
+      var g = src.gifts[pid], use = 0; tr.forEach(function (t) { if (t.pid === pid && t.entry) use += t.entry.qty; });
+      if (!(use > 0)) return;
+      g.mats.forEach(function (x) { (byMat[x.mid] = byMat[x.mid] || []).push({ code: g.p.code || '', name: g.p.name || '', use: use, qty: x.qty }); });
+    });
+    var r2 = [[{ v: '各盒子「全檔期要用」＝禮盒採用盒數 × 每盒用量', st: { bold: true, size: 16 } }], [], hd(['盒子品號', '盒子', '禮盒', '採用盒數', '每盒用量', '小計'])];
+    var need = {};
+    Object.keys(byMat).forEach(function (mid) {
+      var m = src.matById[mid], tot = 0, row0 = r2.length + 1;
+      byMat[mid].forEach(function (x) { tot += x.use * x.qty; r2.push([{ v: m ? (m.code || '') : '', st: B }, { v: m ? m.name : mid, st: B }, { v: x.name, st: B }, { v: x.use, st: N }, { v: x.qty, st: N }, { v: x.use * x.qty, f: 'D' + (r2.length + 1) + '*E' + (r2.length + 1), st: N }]); });
+      var rows = byMat[mid].length;
+      r2.push([{ v: '', st: TOT }, { v: (m ? m.name : mid) + ' 全檔期要用', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: Math.ceil(tot - 1e-9), f: 'ROUNDUP(SUM(F' + row0 + ':F' + (row0 + rows - 1) + '),0)', st: TOT }]);
+      need[mid] = Math.ceil(tot - 1e-9);
+    });
+    // ③ 進度
+    var A = actSum('fold'), r3 = [[{ v: '折盒進度（實際折盒＝「折盒」頁登記的合計' + (validDate(p.actFrom) ? '，只算 ' + p.actFrom + ' 以後' : '') + '）', st: { bold: true, size: 16 } }], [], hd(['盒子品號', '盒子', '全檔期要用', '實際已折', '還差', '完成率'])];
+    Object.keys(need).forEach(function (mid) {
+      var m = src.matById[mid], rr = r3.length + 1;
+      r3.push([{ v: m ? (m.code || '') : '', st: B }, { v: m ? m.name : mid, st: B }, { v: need[mid], st: N }, { v: num(A[mid]), st: N }, { v: Math.max(0, need[mid] - num(A[mid])), f: 'MAX(0,C' + rr + '-D' + rr + ')', st: N }, { v: need[mid] ? num(A[mid]) / need[mid] : 0, f: 'IF(C' + rr + '=0,0,D' + rr + '/C' + rr + ')', st: Object.assign({ numFmt: 10 }, N) }]);
+    });
+    // ④ 設定
+    var r4 = [[{ v: '目前行事曆設定（影響上面的數字）', st: { bold: true, size: 16 } }], [], hd(['項目', '設定值']),
+      [{ v: '蛋捲總需求固定為（盒）', st: B }, { v: num(p.eggTotal) > 0 ? num(p.eggTotal) : '（未設定，照業績預估）', st: B }],
+      [{ v: '只排這天（含）以後到貨的批次', st: B }, { v: validDate(p.fromArr) ? p.fromArr : '（未設定，全部）', st: B }],
+      [{ v: '實際折盒：只算這天（含）以後的折盒頁登記', st: B }, { v: validDate(p.actFrom) ? p.actFrom : '（未設定，全部）', st: B }],
+      [{ v: '蛋捲採購％', st: B }, { v: num(p.pctEgg) + '%', st: B }], [{ v: '費雪採購％', st: B }, { v: num(p.pctFee) + '%', st: B }],
+      [{ v: '蛋捲扣直送門市（京站、A11）', st: B }, { v: p.direct ? '是' : '否', st: B }]];
+    var blob = X.buildXlsx([
+      { name: '計算明細', widths: [14, 24, 12, 11, 16, 10, 10, 9, 10, 34, 11], rows: r1 },
+      { name: '各盒子全檔期要用', widths: [14, 28, 24, 11, 10, 11], rows: r2 },
+      { name: '進度', widths: [14, 28, 12, 12, 10, 10], rows: r3 },
+      { name: '設定', widths: [40, 28], rows: r4 }
+    ]), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = '全檔期要用_計算明細_' + stamp + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    X.toast('已匯出 Excel');
+  }
   function printOnePage() {
     var R = build();
     if (!R.dates.length) { X.toast('沒有可以列印的行事曆'); return; }
