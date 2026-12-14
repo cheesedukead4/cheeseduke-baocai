@@ -960,11 +960,19 @@
     } catch (e) { return { ok: false }; }
   }
 
+  // 給「折盒」頁讀的：行事曆算出的「全檔期要用」（每個盒子要折幾個）、實際已折、從哪天開始算
+  function needInfo() {
+    try {
+      var R = build(), p = params();
+      return { ok: true, need: R.allNeed || {}, fold: actSum('fold'), from: validDate(p.actFrom) ? p.actFrom : '' };
+    } catch (e) { return { ok: false }; }
+  }
+
   X.registerPage({
     id: 'xPackCal', group: 'plan', order: 26, stage: 'beta',
     title: '折盒裝盒行事曆', sub: '依業績預估與已折盒庫存，排每天要幾個人、折多少、裝多少（每天人數、時數可改）',
     icon: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h3v3h-3z"/>',
     render: function (el) { render(el); },
-    _fn: { summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
+    _fn: { needInfo: needInfo, summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
   });
 })(window.CMSX);
