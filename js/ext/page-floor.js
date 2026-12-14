@@ -831,6 +831,7 @@
     var cal = null;
     if (withNeed) { try { var pcg = X.pages && X.pages.xPackCal; cal = pcg && pcg._fn && pcg._fn.needInfo ? pcg._fn.needInfo() : null; } catch (e) { cal = null; } if (cal && !cal.ok) cal = null; }
     var calKeys = cal ? Object.keys(cal.need).filter(function (k) { return num(cal.need[k]) > 0 && !hsR[k]; }) : [];
+    var needOld = Object.assign({}, needBy); // 原本的算法（業績預估 × 配方），對照用
     calKeys.forEach(function (k) { needBy[k] = Math.ceil(num(cal.need[k]) - 1e-9); });
     var ids = {}; Object.keys(cumM).forEach(function (k) { ids[k] = true; }); Object.keys(needBy).forEach(function (k) { ids[k] = true; });
     var trows = Object.keys(ids).map(function (k) {
@@ -845,13 +846,27 @@
       tcols.push({ label: '還差（預估需要 － 累計折盒）', num: true, render: function (r) { if (!r.need) return muted('—'); var left = r.need - (r.t.fold || 0); return left > 0 ? '<b style="color:var(--bad)">' + esc(fmt(left, 2)) + '</b>' : X.ui.tag('已折夠', 'ok'); } });
       tcols.push({ label: '完成率', num: true, render: function (r) { return r.need ? esc(fmt((r.t.fold || 0) / r.need * 100, 1)) + '%' : muted('—'); } });
     }
+    // 對照：原本的算法（業績預估 × 配方，首頁「銷售預估」）和行事曆「全檔期要用」是不是同一個數字
+    var cmpHtml = '';
+    if (cal && calKeys.length) {
+      var crow = calKeys.map(function (k) { return { id: k, old: Math.round(num(needOld[k])), cal: num(needBy[k]) }; }).sort(ord);
+      var nDiff = crow.filter(function (r) { return Math.abs(r.cal - r.old) > 0.5; }).length;
+      cmpHtml = '<details style="margin:0 0 12px"' + (nDiff ? ' open' : '') + '><summary><b>兩個數量對照</b>（原本算法 vs 行事曆全檔期要用）：' + (nDiff ? '<span style="color:var(--bad)">有 ' + nDiff + ' 個包材不同</span>' : '<span style="color:#2e7d32">全部相同 ✓</span>') + '</summary>' +
+        X.ui.table([
+          { label: '包材', render: function (r) { return wrapText(X.materialLabel(r.id)); } },
+          { label: '原本算法（業績預估×配方）', num: true, render: function (r) { return esc(fmt(r.old)); } },
+          { label: '行事曆全檔期要用', num: true, render: function (r) { return '<b>' + esc(fmt(r.cal)) + '</b>'; } },
+          { label: '差', num: true, render: function (r) { var d = r.cal - r.old; return Math.abs(d) > 0.5 ? '<b style="color:var(--bad)">' + (d > 0 ? '+' : '') + esc(fmt(d)) + '</b>' : X.ui.tag('相同', 'ok'); } }
+        ], crow, { empty: '' }) +
+        '<p class="small" style="margin:6px 0 0">上面「今年預估需要」用的是右邊「行事曆全檔期要用」。兩邊不同，是因為行事曆設定有調整：「只排這天以後到貨的批次」、「蛋捲總需求固定為（盒）」、蛋捲／費雪的採購％、直送門市扣除。想讓兩邊回到一樣，就把行事曆設定裡這些調整清掉。</p></details>';
+    }
     var gcols = [
       { label: '禮盒品項', render: function (r) { return r.total ? '<b>合計</b>' : wrapText((r.p.code ? r.p.code + ' ' : '') + (r.p.name || '')); } },
       { label: '今年預估盒數', num: true, render: function (r) { return r.total ? '<b>' + esc(fmt(r.boxes, 2)) + '</b>' : esc(fmt(r.boxes, 2)); } }
     ];
     giftRows.sort(function (a, b) { return b.boxes - a.boxes; });
     var gtable = ''; // 「今年預估（各禮盒品項）」那張表不顯示了，只留下面各包材明細
-    top.innerHTML = gtable + '<p style="margin:0 0 4px"><b>' + (withNeed ? '各包材品項：預估需要與累計' : '各包材品項：累計') + '</b></p>' + X.ui.table(tcols, trows, { empty: '還沒有登記，也沒有預估需要的包材。' }) +
+    top.innerHTML = gtable + cmpHtml + '<p style="margin:0 0 4px"><b>' + (withNeed ? '各包材品項：預估需要與累計' : '各包材品項：累計') + '</b></p>' + X.ui.table(tcols, trows, { empty: '還沒有登記，也沒有預估需要的包材。' }) +
       '<p class="small" style="margin:6px 0 12px">這一區是固定的合計，不受下面的日期區間影響。' + (withNeed ? (cal ? '今年預估需要＝「折盒裝盒行事曆」的<b>全檔期要用</b>（業績預估 × 配方，蛋捲已扣直送門市，並依行事曆設定的「只排哪天以後到貨」「蛋捲總需求固定盒數」調整），兩邊同一個數字；累計折盒' + (cal.from ? '只算行事曆設定的 ' + slashDate(cal.from) + ' 以後，' : '是所有登記合計，') + '和行事曆的「實際已折」一致。行事曆沒排的包材（例如袖套）照原本算法：業績預估 × 配方。' : '今年預估需要＝業績預估裡每個禮盒所有日期、所有部門的預估盒數 × 配方裡這個包材的用量，全部禮盒加總（目前檔期，和首頁「銷售預估」同一個數字）；累計是所有登記合計。') : '累計是所有登記合計。') + '已撤銷的不算。</p>';
     // ---- 下：日期區間，逐日看 ----
     var from = qe.from, to = qe.to;
