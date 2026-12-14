@@ -208,7 +208,7 @@
       if (!r || !(num(r.qty) > 0) || !matById[String(r.materialId)]) return;
       (rec[String(r.productId)] = rec[String(r.productId)] || []).push({ mid: String(r.materialId), qty: num(r.qty) });
     });
-    var gifts = {}, entries = [];
+    var gifts = {}, entries = [], trace = [];
     Object.keys((fo && fo.rows) || {}).forEach(function (code) {
       var r = fo.rows[code];
       if (!r || !r.lines) return;
@@ -221,16 +221,22 @@
       Object.keys(r.lines).forEach(function (n) {
         var ws = r.dates && r.dates[n];
         if (!validDate(ws)) return;
-        var line = r.lines[n] || {}, est = 0;
+        var line = r.lines[n] || {}, est = 0, rawAll = 0, dir = 0;
         Object.keys(line).forEach(function (k) {
-          if (egg && p.direct && DIRECT.indexOf(k) >= 0) return;
-          est += num(line[k] && line[k].est);
+          var v = num(line[k] && line[k].est);
+          rawAll += v;
+          if (egg && p.direct && DIRECT.indexOf(k) >= 0) { dir += v; return; }
+          est += v;
         });
-        var q = Math.ceil(est * num(egg ? p.pctEgg : p.pctFee) / 100 - 1e-9);
+        var pct = num(egg ? p.pctEgg : p.pctFee);
+        var q = Math.ceil(est * pct / 100 - 1e-9);
+        var tr = { pid: pid, pr: pr, grp: grp, egg: egg, ws: ws, arr: arrivalOf(ws), rawAll: rawAll, direct: dir, est: est, pct: pct, q: Math.max(0, q), skip: false, entry: null };
+        if (rawAll > 0 || q > 0) trace.push(tr);
         if (!(q > 0)) return;
-        if (validDate(p.fromArr) && arrivalOf(ws) < p.fromArr) return; // 只排這個到貨日（含）以後到貨的批次；之前到貨的已經處理、不排也不算進總需求
+        if (validDate(p.fromArr) && arrivalOf(ws) < p.fromArr) { tr.skip = true; return; } // 只排這個到貨日（含）以後到貨的批次；之前到貨的已經處理、不排也不算進總需求
         if (!gifts[pid]) gifts[pid] = { p: pr, grp: grp, egg: egg, mats: mats };
-        entries.push({ pid: pid, ws: ws, arr: arrivalOf(ws), qty: q });
+        var en = { pid: pid, ws: ws, arr: arrivalOf(ws), qty: q };
+        tr.entry = en; entries.push(en);
       });
     });
     // 蛋捲總需求固定成 eggTotal 盒：比預估多的，從最早到貨的批次開始扣；比預估少的，補在最後到貨的批次（0＝不調整）
@@ -243,7 +249,7 @@
         entries = entries.filter(function (e) { return e.qty > 0; });
       } else if (diff < 0 && eg.length) eg[eg.length - 1].qty += -diff;
     }
-    return { gifts: gifts, entries: entries, matById: matById };
+    return { gifts: gifts, entries: entries, matById: matById, trace: trace, eggTotal: want > 0 ? want : 0 };
   }
 
   // 到貨日～當週五的工作天（不早於起始日）；整批都放假就延到下一個工作天
@@ -561,6 +567,37 @@
       '<div class="pc-top-b"><div class="pc-top-c"><div class="pc-top-t"><i class="pc-tp">裝</i>裝盒量 <b>' + fmt(pd.tp) + '</b> 盒<span class="pc-top-d">已裝 ' + fmt(pd.dp) + '（' + pd.packPct + '%）</span></div><div class="pc-top-ch">' + (packChips || '<small>沒有</small>') + '</div></div>' +
       '<div class="pc-top-c"><div class="pc-top-t"><i class="pc-tf">折</i>折盒量（總需求折合）<b>' + fmt(pd.tf) + '</b> 個<span class="pc-top-d">已折 ' + fmt(pd.df) + '（' + pd.foldPct + '%）</span></div><div class="pc-top-ch">' + (foldChips || '<small>沒有</small>') + '</div></div></div></div>';
   }
+  // 全檔期要用：計算明細（每個禮盒、每個批次怎麼算出盒數，再乘配方成各盒子的個數）
+  function calcCard(R) {
+    var src = R.src, tr = src.trace || [], p = R.p;
+    if (!tr.length) return '';
+    tr = tr.slice().sort(function (a, b) { return a.arr < b.arr ? -1 : (a.arr > b.arr ? 1 : (String(a.pr.name).localeCompare(String(b.pr.name)))); });
+    var sum = { rawAll: 0, direct: 0, est: 0, q: 0, use: 0 }, grp = {}, rows = tr.map(function (t) {
+      var use = t.entry ? t.entry.qty : 0, note = '';
+      if (t.skip) note = '到貨日早於 ' + md(p.fromArr) + '，不排';
+      else if (t.entry && use !== t.q) note = '蛋捲總需求固定為 ' + fmt(src.eggTotal) + ' 盒：' + (use < t.q ? '扣 ' + fmt(t.q - use) : '補 ' + fmt(use - t.q));
+      sum.rawAll += t.rawAll; sum.direct += t.direct; sum.est += t.est; sum.q += t.q; sum.use += use;
+      var g = grp[t.grp] || (grp[t.grp] = { q: 0, use: 0 }); g.q += t.q; g.use += use;
+      return '<tr' + (t.skip ? ' class="pc-skip"' : '') + '><td>' + esc(t.pr.name || t.pr.code) + '</td><td>' + md(t.arr) + '</td><td class="num">' + fmt(t.rawAll) + '</td><td class="num">' + (t.direct ? '−' + fmt(t.direct) : '') + '</td><td class="num">' + fmt(t.est) + '</td><td class="num">' + fmt(t.pct, 0) + '%</td><td class="num">' + fmt(t.q) + '</td><td class="small">' + esc(note) + '</td><td class="num"><b>' + fmt(use) + '</b></td></tr>';
+    }).join('');
+    var foot = '<tr class="pc-sum"><td><b>合計</b></td><td></td><td class="num">' + fmt(sum.rawAll) + '</td><td class="num">' + (sum.direct ? '−' + fmt(sum.direct) : '') + '</td><td class="num">' + fmt(sum.est) + '</td><td></td><td class="num">' + fmt(sum.q) + '</td><td></td><td class="num"><b>' + fmt(sum.use) + '</b></td></tr>';
+    var t1 = '<div class="tablewrap"><table class="x-table pc-calc"><thead><tr><th>禮盒</th><th>到貨日</th><th class="num">預估合計（各單位）</th><th class="num">扣直送（京站、A11）</th><th class="num">預估</th><th class="num">採購％</th><th class="num">本批盒數</th><th>調整</th><th class="num">採用盒數</th></tr></thead><tbody>' + rows + foot + '</tbody></table></div>';
+    var gtxt = Object.keys(grp).map(function (g) { return GROUP_LABEL[g] + ' ' + fmt(grp[g].use) + ' 盒'; }).join('、');
+    // 各盒子：每個禮盒採用盒數 × 配方用量
+    var byMat = {};
+    Object.keys(src.gifts).forEach(function (pid) {
+      var g = src.gifts[pid], use = 0; tr.forEach(function (t) { if (t.pid === pid && t.entry) use += t.entry.qty; });
+      if (!(use > 0)) return;
+      g.mats.forEach(function (x) { (byMat[x.mid] = byMat[x.mid] || []).push({ name: g.p.name || g.p.code, use: use, qty: x.qty }); });
+    });
+    var mrows = Object.keys(byMat).map(function (mid) {
+      var m = src.matById[mid], tot = 0, parts = byMat[mid].map(function (x) { tot += x.use * x.qty; return esc(x.name) + ' ' + fmt(x.use) + ' × ' + fmt(x.qty, 2); });
+      return '<tr><td>' + esc(m ? X.materialLabel(m) : mid) + '</td><td class="small">' + parts.join('<br>') + '</td><td class="num"><b>' + fmt(Math.ceil(tot - 1e-9)) + '</b></td></tr>';
+    }).join('');
+    var t2 = '<p class="small" style="margin:10px 0 4px"><b>再乘配方，得到各盒子「全檔期要用」</b></p><div class="tablewrap"><table class="x-table"><thead><tr><th>盒子</th><th>算式（禮盒採用盒數 × 每盒用量）</th><th class="num">全檔期要用（個）</th></tr></thead><tbody>' + mrows + '</tbody></table></div>';
+    return X.ui.card('全檔期要用：計算明細', '<details><summary class="small">展開看每個禮盒、每個批次的算法與數字（最上方的總需求、折盒頁的「今年預估需要」都是這裡的合計）</summary>' +
+      '<p class="small" style="margin:8px 0">算法：<b>每個禮盒每週的預估（各單位加總）</b> → 蛋捲<b>扣掉京站、A11 直送</b>' + (p.direct ? '' : '（目前設定：不扣）') + ' → <b>× 採購％</b>（蛋捲 ' + fmt(num(p.pctEgg), 0) + '%、費雪 ' + fmt(num(p.pctFee), 0) + '%）→ 進位成整數 = 本批盒數 → 依設定排除或調整 → <b>採用盒數</b>；各盒子個數 = 採用盒數 × 配方每盒用量。目前採用合計：' + esc(gtxt || '—') + '。</p>' + t1 + t2 + '</details>');
+  }
   function progressCard(R) {
     var pd = progressData(R);
     if (!pd.mats.length && !pd.groups.length) return '';
@@ -763,7 +800,7 @@
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
-    el.innerHTML = intro + learnNote(R) + topSummary(R) + kpis + warnBanner + progressCard(R) +
+    el.innerHTML = intro + learnNote(R) + topSummary(R) + kpis + warnBanner + progressCard(R) + calcCard(R) +
       X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
       actualCard(R) +
       X.ui.card('要折的盒子', matsTable(R)) +
