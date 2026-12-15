@@ -44,7 +44,7 @@
   var GROUP_SHORT = { egg10: '蛋捲', box8: '費雪8入', box5: '費雪5入', other: '其他' };
   var DIRECT = ['jingzhan', 'a11']; // 直送門市：京站、A11（蛋捲）
   var FIXED_HOLIDAYS = [['01-01', '元旦'], ['02-28', '和平紀念日'], ['04-04', '兒童節'], ['05-01', '勞動節'], ['09-28', '教師節'], ['10-10', '國慶日'], ['10-25', '臺灣光復節'], ['12-25', '行憲紀念日']];
-  var DEF = { eggTotal: 0, fromArr: '', actFrom: '', noPackWeeks: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
+  var DEF = { eggTotal: 0, fromArr: '', eggFromArr: '', actFrom: '', noPackWeeks: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
   var DEF_PACK_SEC = { egg10: 30, box8: 30, box5: 30, other: 30 };
   var MIN_BLOCK = 10; // 一次至少折幾個（不到又不是剛好折完就不排）
 
@@ -217,6 +217,8 @@
 
   // ---------- 讀資料 ----------
   // 回傳 { gifts: { 禮盒 id: { p, grp, egg, mats: [{ mid, qty }] } }, entries: [{ pid, ws（區間起）, arr（到貨日）, qty }] }
+  // 這個禮盒要用哪個「只排這天以後到貨」的日期：蛋捲有自己的設定（eggFromArr）就用它，否則用共用的 fromArr；空字串＝不限
+  function fromArrOf(p, egg) { return egg && validDate(p.eggFromArr) ? p.eggFromArr : (validDate(p.fromArr) ? p.fromArr : ''); }
   function gather(p) {
     var fo = (X.db() || {}).salesForecastV5, byCode = {}, byId = {}, matById = {}, rec = {};
     X.products().forEach(function (pr) {
@@ -255,7 +257,8 @@
         var tr = { pid: pid, pr: pr, grp: grp, egg: egg, ws: ws, arr: arrivalOf(ws), rawAll: rawAll, direct: dir, est: est, pct: pct, q: Math.max(0, q), skip: false, entry: null };
         if (rawAll > 0 || q > 0) trace.push(tr);
         if (!(q > 0)) return;
-        if (validDate(p.fromArr) && arrivalOf(ws) < p.fromArr) { tr.skip = true; return; } // 只排這個到貨日（含）以後到貨的批次；之前到貨的已經處理、不排也不算進總需求
+        var fa = fromArrOf(p, egg);
+        if (fa && arrivalOf(ws) < fa) { tr.skip = true; return; } // 只排這個到貨日（含）以後到貨的批次；之前到貨的已經處理、不排也不算進總需求
         if (!gifts[pid]) gifts[pid] = { p: pr, grp: grp, egg: egg, mats: mats };
         var en = { pid: pid, ws: ws, arr: arrivalOf(ws), qty: q };
         tr.entry = en; entries.push(en);
@@ -590,7 +593,7 @@
     tr = tr.slice().sort(function (a, b) { return a.arr < b.arr ? -1 : (a.arr > b.arr ? 1 : (String(a.pr.name).localeCompare(String(b.pr.name)))); });
     var sum = { rawAll: 0, direct: 0, est: 0, q: 0, use: 0 }, grp = {}, rows = tr.map(function (t) {
       var use = t.entry ? t.entry.qty : 0, note = '';
-      if (t.skip) note = '到貨日早於 ' + md(p.fromArr) + '，不排';
+      if (t.skip) note = '到貨日早於 ' + md(fromArrOf(p, t.egg)) + '，不排';
       else if (t.entry && use !== t.q) note = '蛋捲總需求固定為 ' + fmt(src.eggTotal) + ' 盒：' + (use < t.q ? '扣 ' + fmt(t.q - use) : '補 ' + fmt(use - t.q));
       sum.rawAll += t.rawAll; sum.direct += t.direct; sum.est += t.est; sum.q += t.q; sum.use += use;
       var g = grp[t.grp] || (grp[t.grp] = { q: 0, use: 0 }); g.q += t.q; g.use += use;
@@ -767,6 +770,7 @@
       inp('start', '行事曆從哪天開始', validDate(p.start) ? p.start : R.start, 'date', '', '空白或比今天早＝從今天開始') +
       inp('actFrom', '實際折盒：只算這天（含）以後的折盒頁登記', validDate(p.actFrom) ? p.actFrom : '', 'date', '', '空白＝折盒頁所有登記都算進進度；如果舊檔期的折盒也在裡面，填這次開始折盒的日期') +
       inp('eggTotal', '蛋捲總需求固定為（盒）', num(p.eggTotal) > 0 ? p.eggTotal : '', 'number', '1', '空白＝照業績預估；填了就把蛋捲總需求調成這個數字：比預估多的從最早到貨的批次扣，比預估少的補在最後一批') +
+      inp('eggFromArr', '蛋捲：只排這天（含）以後到貨的批次', validDate(p.eggFromArr) ? p.eggFromArr : '', 'date', '', '空白＝跟下面一樣；填了只對蛋捲有效（費雪不受影響）。蛋捲前幾批已經處理、不歸這裡排的話填這個；有填的話「蛋捲總需求固定為」請清空，兩個不要同時用') +
       inp('fromArr', '只排這天（含）以後到貨的批次', validDate(p.fromArr) ? p.fromArr : '', 'date', '', '空白＝全部；之前到貨、已經折裝好或不歸這裡處理的批次就不排、也不算進總需求') +
       noPackField(R) +
       inp('hours', '每人每天工時（預設，小時）', p.hours, 'number', '0.5') +
@@ -971,7 +975,7 @@
       var use = t.entry ? t.entry.qty : 0, note = '';
       if (t.skip) note = '到貨日早於 ' + t.arr.slice(5).replace('-', '/') + ' 之前的設定日，不排';
       else if (t.entry && use !== t.q) note = '蛋捲總需求固定為 ' + src.eggTotal + ' 盒：' + (use < t.q ? '扣 ' + (t.q - use) : '補 ' + (use - t.q));
-      if (t.skip && validDate(p.fromArr)) note = '到貨日早於 ' + p.fromArr + '，不排';
+      if (t.skip && fromArrOf(p, t.egg)) note = '到貨日早於 ' + fromArrOf(p, t.egg) + '，不排';
       r1.push([{ v: t.pr.code || '', st: B }, { v: t.pr.name || '', st: B }, { v: GROUP_LABEL[t.grp] || '', st: B }, { v: t.arr, st: B }, { v: Math.round(t.rawAll * 100) / 100, st: N }, { v: t.direct ? -t.direct : '', st: N }, { v: Math.round(t.est * 100) / 100, st: N }, { v: t.pct / 100, st: Object.assign({ numFmt: 9 }, N) }, { v: t.q, st: N }, { v: note, st: B }, { v: use, st: N }]);
     });
     var last = r1.length;
@@ -1006,6 +1010,7 @@
     var r4 = [[{ v: '目前行事曆設定（影響上面的數字）', st: { bold: true, size: 16 } }], [], hd(['項目', '設定值']),
       [{ v: '蛋捲總需求固定為（盒）', st: B }, { v: num(p.eggTotal) > 0 ? num(p.eggTotal) : '（未設定，照業績預估）', st: B }],
       [{ v: '只排這天（含）以後到貨的批次', st: B }, { v: validDate(p.fromArr) ? p.fromArr : '（未設定，全部）', st: B }],
+      [{ v: '蛋捲：只排這天（含）以後到貨的批次', st: B }, { v: validDate(p.eggFromArr) ? p.eggFromArr : '（未設定，同上）', st: B }],
       [{ v: '實際折盒：只算這天（含）以後的折盒頁登記', st: B }, { v: validDate(p.actFrom) ? p.actFrom : '（未設定，全部）', st: B }],
       [{ v: '蛋捲採購％', st: B }, { v: num(p.pctEgg) + '%', st: B }], [{ v: '費雪採購％', st: B }, { v: num(p.pctFee) + '%', st: B }],
       [{ v: '蛋捲扣直送門市（京站、A11）', st: B }, { v: p.direct ? '是' : '否', st: B }]];
