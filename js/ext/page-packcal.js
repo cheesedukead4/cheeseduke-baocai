@@ -414,13 +414,10 @@
     // 全檔期（含已經過去的週）要裝幾盒、每種盒子要用幾個：進度的目標
     var allPack = {}, allNeed = {};
     src.entries.forEach(function (e) { var g = src.gifts[e.pid]; allPack[g.grp] = (allPack[g.grp] || 0) + e.qty; g.mats.forEach(function (x) { allNeed[x.mid] = (allNeed[x.mid] || 0) + e.qty * x.qty; }); });
-    // 全檔期要用（扣掉原本場內已折好的）：總用量 － 原本已折盒，最少 0；總用量留在 allGross
-    var allGross = {}, allBase = {};
-    Object.keys(allNeed).forEach(function (mid) {
-      var g = Math.ceil(num(allNeed[mid]) - 1e-9), b = baseFolded(mid);
-      allGross[mid] = g; allBase[mid] = b; allNeed[mid] = Math.max(0, g - b);
-    });
-    res.allPack = allPack; res.allNeed = allNeed; res.allGross = allGross; res.allBase = allBase;
+    // 全檔期要用＝總用量（不扣庫存）；原本場內已折好的另外記在 allBase，「尚須折盒」＝全檔期要用 － 原本已折 － 實際已折
+    var allBase = {};
+    Object.keys(allNeed).forEach(function (mid) { allNeed[mid] = Math.ceil(num(allNeed[mid]) - 1e-9); allBase[mid] = baseFolded(mid); });
+    res.allPack = allPack; res.allNeed = allNeed; res.allBase = allBase;
     res.mats = []; res.idx = {}; res.packG = {}; res.groups = []; // 沒有排程時的預設（下面有排程會覆蓋）
     if (!items.length) return res;
     var end = items.reduce(function (a, it) { var l = it.win[it.win.length - 1]; return l > a ? l : a; }, start);
@@ -559,11 +556,11 @@
     var A = actSum('fold'), P = actSum('pack'), need = R.allNeed || {}, pack = R.allPack || {}, ids = Object.keys(need), ord = (R.mats || []).map(function (m) { return m.id; });
     Object.keys(A).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
     ids.sort(function (a, b) { var ia = ord.indexOf(a), ib = ord.indexOf(b); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
-    var d = { mats: [], groups: [], tf: 0, df: 0, tp: 0, dp: 0 };
+    var d = { mats: [], groups: [], tf: 0, tb: 0, tn: 0, tl: 0, df: 0, tp: 0, dp: 0 };
     ids.forEach(function (id) {
-      var m = R.src.matById[id], tgt = Math.ceil(num(need[id]) - 1e-9), done = num(A[id]), st = X.materialStock(id) || {};
-      d.mats.push({ id: id, m: m, name: m ? m.name : id, short: m ? shortName(m) : id, target: tgt, done: done, left: Math.max(0, tgt - done), pct: pctOf(done, tgt), stockFolded: num(st.folded) });
-      d.tf += tgt; d.df += Math.min(done, tgt || done);
+      var m = R.src.matById[id], tgt = Math.ceil(num(need[id]) - 1e-9), base = Math.min(tgt, num((R.allBase || {})[id])), net = Math.max(0, tgt - base), done = num(A[id]), st = X.materialStock(id) || {};
+      d.mats.push({ id: id, m: m, name: m ? m.name : id, short: m ? shortName(m) : id, target: tgt, base: base, net: net, done: done, left: Math.max(0, net - done), pct: pctOf(done, net), stockFolded: num(st.folded) });
+      d.tf += tgt; d.tb += base; d.tn += net; d.df += Math.min(done, net || done); d.tl += Math.max(0, net - done);
     });
     GROUPS.forEach(function (g) {
       var tgt = Math.round(num(pack[g])), done = num(P[g]);
@@ -571,7 +568,7 @@
       d.groups.push({ g: g, target: tgt, done: done, left: Math.max(0, tgt - done), pct: pctOf(done, tgt) });
       d.tp += tgt; d.dp += Math.min(done, tgt || done);
     });
-    d.foldPct = pctOf(d.df, d.tf); d.packPct = pctOf(d.dp, d.tp);
+    d.foldPct = pctOf(d.df, d.tn); d.packPct = pctOf(d.dp, d.tp);
     return d;
   }
   // 行事曆最上方：總需求（全檔期要折幾個盒子〔禮盒折合成盒子的量〕、要裝幾盒禮盒）與目前完成
@@ -586,9 +583,9 @@
     var chip = function (label, q, title) { return '<span class="pc-chip pc-cf" title="' + esc(title || label) + '">' + esc(label) + ' <b>' + fmt(q) + '</b></span>'; };
     var foldChips = pd.mats.filter(function (m) { return m.target > 0; }).map(function (m) { return chip(m.short, m.target, m.name); }).join('');
     var packChips = pd.groups.filter(function (g) { return g.target > 0; }).map(function (g) { return '<span class="pc-chip pc-cp" title="' + esc(GROUP_LABEL[g.g]) + '">' + esc(GROUP_SHORT[g.g]) + ' <b>' + fmt(g.target) + '</b></span>'; }).join('');
-    return '<div class="pc-top"><div class="pc-top-h">總需求<small>（全檔期；已扣掉原本已折好的；蛋捲' + (R.p.direct ? '已扣直送門市' : '含直送門市') + '）</small></div>' +
+    return '<div class="pc-top"><div class="pc-top-h">總需求<small>（全檔期；蛋捲' + (R.p.direct ? '已扣直送門市' : '含直送門市') + '）</small></div>' +
       '<div class="pc-top-b"><div class="pc-top-c"><div class="pc-top-t"><i class="pc-tp">裝</i>裝盒量 <b>' + fmt(pd.tp) + '</b> 盒<span class="pc-top-d">已裝 ' + fmt(pd.dp) + '（' + pd.packPct + '%）</span></div><div class="pc-top-ch">' + (packChips || '<small>沒有</small>') + '</div></div>' +
-      '<div class="pc-top-c"><div class="pc-top-t"><i class="pc-tf">折</i>折盒量（總需求折合）<b>' + fmt(pd.tf) + '</b> 個<span class="pc-top-d">已折 ' + fmt(pd.df) + '（' + pd.foldPct + '%）</span></div><div class="pc-top-ch">' + (foldChips || '<small>沒有</small>') + '</div></div></div></div>';
+      '<div class="pc-top-c"><div class="pc-top-t"><i class="pc-tf">折</i>折盒量（總需求折合）<b>' + fmt(pd.tf) + '</b> 個<span class="pc-top-d">原本已折 ' + fmt(pd.tb) + '、實際已折 ' + fmt(pd.df) + '（' + pd.foldPct + '%）、<b>尚須折盒 ' + fmt(pd.tl) + '</b></span></div><div class="pc-top-ch">' + (foldChips || '<small>沒有</small>') + '</div></div></div></div>';
   }
   // 全檔期要用：計算明細（每個禮盒、每個批次怎麼算出盒數，再乘配方成各盒子的個數）
   function calcCard(R) {
@@ -616,9 +613,9 @@
     var mrows = Object.keys(byMat).map(function (mid) {
       var m = src.matById[mid], tot = 0, parts = byMat[mid].map(function (x) { tot += x.use * x.qty; return esc(x.name) + ' ' + fmt(x.use) + ' × ' + fmt(x.qty, 2); });
       var gross = Math.ceil(tot - 1e-9), base = R.allBase ? num(R.allBase[mid]) : 0;
-      return '<tr><td>' + esc(m ? X.materialLabel(m) : mid) + '</td><td class="small">' + parts.join('<br>') + '</td><td class="num">' + fmt(gross) + '</td><td class="num">' + (base ? '−' + fmt(base) : '0') + '</td><td class="num"><b>' + fmt(Math.max(0, gross - base)) + '</b></td></tr>';
+      return '<tr><td>' + esc(m ? X.materialLabel(m) : mid) + '</td><td class="small">' + parts.join('<br>') + '</td><td class="num"><b>' + fmt(gross) + '</b></td><td class="num">' + (base ? '−' + fmt(base) : '0') + '</td><td class="num">' + fmt(Math.max(0, gross - base)) + '</td></tr>';
     }).join('');
-    var t2 = '<p class="small" style="margin:10px 0 4px"><b>再乘配方，扣掉原本場內已折好的，得到各盒子「全檔期要用」</b>（原本已折＝登記折盒之前就有的已折盒' + (validDate(p.actFrom) ? '，算到 ' + p.actFrom + ' 的前一天' : '，只算初始庫存') + '；之後登記的折盒算在「實際已折」）</p><div class="tablewrap"><table class="x-table"><thead><tr><th>盒子</th><th>算式（禮盒採用盒數 × 每盒用量）</th><th class="num">總用量（個）</th><th class="num">原本已折</th><th class="num">全檔期要用（個）</th></tr></thead><tbody>' + mrows + '</tbody></table></div>';
+    var t2 = '<p class="small" style="margin:10px 0 4px"><b>再乘配方，得到各盒子「全檔期要用」</b>；另外列出原本場內已折好的（登記折盒之前就有的已折盒' + (validDate(p.actFrom) ? '，算到 ' + p.actFrom + ' 的前一天' : '，只算初始庫存') + '），扣掉後再減「實際已折」就是「尚須折盒」（見上面「目前進度」）</p><div class="tablewrap"><table class="x-table"><thead><tr><th>盒子</th><th>算式（禮盒採用盒數 × 每盒用量）</th><th class="num">全檔期要用（個）</th><th class="num">原本已折</th><th class="num">扣原本已折後</th></tr></thead><tbody>' + mrows + '</tbody></table></div>';
     return X.ui.card('全檔期要用：計算明細', '<div style="margin:0 0 8px"><button type="button" class="btn primary" data-act="calc-xlsx">匯出 Excel（計算明細、各盒子要用、進度）</button></div><details><summary class="small">展開看每個禮盒、每個批次的算法與數字（最上方的總需求、折盒頁的「今年預估需要」都是這裡的合計）</summary>' +
       '<p class="small" style="margin:8px 0">算法：<b>每個禮盒每週的預估（各單位加總）</b> → 蛋捲<b>扣掉京站、A11 直送</b>' + (p.direct ? '' : '（目前設定：不扣）') + ' → <b>× 採購％</b>（蛋捲 ' + fmt(num(p.pctEgg), 0) + '%、費雪 ' + fmt(num(p.pctFee), 0) + '%）→ 進位成整數 = 本批盒數 → 依設定排除或調整 → <b>採用盒數</b>；各盒子個數 = 採用盒數 × 配方每盒用量。目前採用合計：' + esc(gtxt || '—') + '。</p>' + t1 + t2 + '</details>');
   }
@@ -626,17 +623,17 @@
     var pd = progressData(R);
     if (!pd.mats.length && !pd.groups.length) return '';
     var mrows = pd.mats.map(function (m) {
-      return '<tr><td>' + esc(m.m ? X.materialLabel(m.m) : m.name) + '</td><td class="num">' + fmt(m.target) + '</td><td class="num"><b>' + fmt(m.done) + '</b></td><td style="min-width:150px">' + barHtml(m.pct, 'pc-bar-f') + '<small>' + m.pct + '%</small></td><td class="num">' + (m.left > 0 ? '<b>' + fmt(m.left) + '</b>' : '<span class="pc-ok">完成</span>') + '</td><td class="num small">' + fmt(m.stockFolded) + '</td></tr>';
+      return '<tr><td>' + esc(m.m ? X.materialLabel(m.m) : m.name) + '</td><td class="num">' + fmt(m.target) + '</td><td class="num">' + fmt(m.base) + '</td><td class="num"><b>' + fmt(m.done) + '</b></td><td style="min-width:150px">' + barHtml(m.pct, 'pc-bar-f') + '<small>' + m.pct + '%</small></td><td class="num">' + (m.left > 0 ? '<b>' + fmt(m.left) + '</b>' : '<span class="pc-ok">完成</span>') + '</td><td class="num small">' + fmt(m.stockFolded) + '</td></tr>';
     }).join('');
     var grows = pd.groups.map(function (g) {
       return '<tr><td>' + esc(GROUP_LABEL[g.g]) + '</td><td class="num">' + fmt(g.target) + '</td><td class="num"><b>' + fmt(g.done) + '</b></td><td style="min-width:150px">' + barHtml(g.pct, 'pc-bar-p') + '<small>' + g.pct + '%</small></td><td class="num">' + (g.left > 0 ? '<b>' + fmt(g.left) + '</b>' : '<span class="pc-ok">完成</span>') + '</td></tr>';
     }).join('');
     return X.ui.card('目前進度（折盒、裝盒）',
-      '<div class="pc-prog"><div><div class="pc-pt">折盒 <b>' + pd.foldPct + '%</b> <small>實際 ' + fmt(pd.df) + '／全檔期要用 ' + fmt(pd.tf) + ' 個</small></div>' + barHtml(pd.foldPct, 'pc-bar-f') + '</div>' +
+      '<div class="pc-prog"><div><div class="pc-pt">折盒 <b>' + pd.foldPct + '%</b> <small>全檔期要用 ' + fmt(pd.tf) + '、原本已折 ' + fmt(pd.tb) + '，實際已折 ' + fmt(pd.df) + '，尚須折盒 ' + fmt(pd.tl) + ' 個</small></div>' + barHtml(pd.foldPct, 'pc-bar-f') + '</div>' +
       '<div><div class="pc-pt">裝盒 <b>' + pd.packPct + '%</b> <small>實際 ' + fmt(pd.dp) + '／全檔期要裝 ' + fmt(pd.tp) + ' 盒</small></div>' + barHtml(pd.packPct, 'pc-bar-p') + '</div></div>' +
-      (mrows ? '<div class="tablewrap"><table class="x-table pc-mats"><thead><tr><th>盒子</th><th class="num">全檔期要用</th><th class="num">實際已折</th><th>進度</th><th class="num">還差</th><th class="num">庫存已折盒</th></tr></thead><tbody>' + mrows + '</tbody></table></div>' : '') +
+      (mrows ? '<div class="tablewrap"><table class="x-table pc-mats"><thead><tr><th>盒子</th><th class="num">全檔期要用</th><th class="num" title="登記折盒之前場內就有的已折盒">原本已折</th><th class="num">實際已折</th><th>進度（實際 ÷ 要用扣原本已折）</th><th class="num" title="全檔期要用 － 原本已折 － 實際已折">尚須折盒</th><th class="num">庫存已折盒</th></tr></thead><tbody>' + mrows + '</tbody></table></div>' : '') +
       (grows ? '<div class="tablewrap" style="margin-top:10px"><table class="x-table pc-mats"><thead><tr><th>禮盒</th><th class="num">全檔期要裝</th><th class="num">實際已裝</th><th>進度</th><th class="num">還差</th></tr></thead><tbody>' + grows + '</tbody></table></div>' : '') +
-      '<p class="small" style="margin:8px 0 0">進度＝下面「每天實際」填的累計 ÷ 全檔期要用／要裝的量（所有週的預估禮盒 × 配方，包含已經過去的週；蛋捲已扣直送門市；折盒的全檔期要用已扣掉原本場內已折好的）。<b>只計這裡填的實際量</b>，和「折盒」頁登記的庫存（右邊「庫存已折盒」）分開算，不會重複。</p>');
+      '<p class="small" style="margin:8px 0 0">全檔期要用／要裝的量＝所有週的預估禮盒 × 配方，包含已經過去的週；蛋捲已扣直送門市。<b>尚須折盒＝全檔期要用 － 原本已折（登記折盒之前場內就有的已折盒）－ 實際已折</b>，進度＝實際已折 ÷（全檔期要用 － 原本已折）。<b>只計這裡填的實際量</b>，和「折盒」頁登記的庫存（右邊「庫存已折盒」）分開算，不會重複。</p>');
   }
   function actualCard(R) {
     var pd = progressData(R), p = R.p, A = actStore(), set = {}, mk = {}, i;
@@ -973,22 +970,22 @@
       if (!(use > 0)) return;
       g.mats.forEach(function (x) { (byMat[x.mid] = byMat[x.mid] || []).push({ code: g.p.code || '', name: g.p.name || '', use: use, qty: x.qty }); });
     });
-    var r2 = [[{ v: '各盒子「全檔期要用」＝禮盒採用盒數 × 每盒用量，再扣掉原本場內已折好的', st: { bold: true, size: 16 } }], [], hd(['盒子品號', '盒子', '禮盒', '採用盒數', '每盒用量', '小計'])];
-    var need = {};
+    var r2 = [[{ v: '各盒子「全檔期要用」＝禮盒採用盒數 × 每盒用量', st: { bold: true, size: 16 } }], [], hd(['盒子品號', '盒子', '禮盒', '採用盒數', '每盒用量', '小計'])];
+    var need = {}, baseOf = {};
     Object.keys(byMat).forEach(function (mid) {
       var m = src.matById[mid], tot = 0, row0 = r2.length + 1;
       byMat[mid].forEach(function (x) { tot += x.use * x.qty; r2.push([{ v: m ? (m.code || '') : '', st: B }, { v: m ? m.name : mid, st: B }, { v: x.name, st: B }, { v: x.use, st: N }, { v: x.qty, st: N }, { v: x.use * x.qty, f: 'D' + (r2.length + 1) + '*E' + (r2.length + 1), st: N }]); });
       var rows = byMat[mid].length, gross = Math.ceil(tot - 1e-9), base = num(R.allBase && R.allBase[mid]), rg = r2.length + 1;
-      r2.push([{ v: '', st: TOT }, { v: (m ? m.name : mid) + ' 總用量', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: gross, f: 'ROUNDUP(SUM(F' + row0 + ':F' + (row0 + rows - 1) + '),0)', st: TOT }]);
-      r2.push([{ v: '', st: B }, { v: '－ 原本場內已折好的', st: B }, { v: '', st: B }, { v: '', st: B }, { v: '', st: B }, { v: base, st: N }]);
-      r2.push([{ v: '', st: TOT }, { v: (m ? m.name : mid) + ' 全檔期要用（扣後）', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: Math.max(0, gross - base), f: 'MAX(0,F' + rg + '-F' + (rg + 1) + ')', st: TOT }]);
-      need[mid] = Math.max(0, gross - base);
+      r2.push([{ v: '', st: TOT }, { v: (m ? m.name : mid) + ' 全檔期要用', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: '', st: TOT }, { v: gross, f: 'ROUNDUP(SUM(F' + row0 + ':F' + (row0 + rows - 1) + '),0)', st: TOT }]);
+      r2.push([{ v: '', st: B }, { v: '原本場內已折好的', st: B }, { v: '', st: B }, { v: '', st: B }, { v: '', st: B }, { v: base, st: N }]);
+      need[mid] = gross; baseOf[mid] = base;
     });
     // ③ 進度
-    var A = actSum('fold'), r3 = [[{ v: '折盒進度（實際折盒＝「折盒」頁登記的合計' + (validDate(p.actFrom) ? '，只算 ' + p.actFrom + ' 以後' : '') + '）', st: { bold: true, size: 16 } }], [], hd(['盒子品號', '盒子', '全檔期要用', '實際已折', '還差', '完成率'])];
+    var A = actSum('fold'), r3 = [[{ v: '折盒進度（實際折盒＝「折盒」頁登記的合計' + (validDate(p.actFrom) ? '，只算 ' + p.actFrom + ' 以後' : '') + '）', st: { bold: true, size: 16 } }], [], hd(['盒子品號', '盒子', '全檔期要用', '原本已折', '實際已折', '尚須折盒', '完成率（實際÷(要用－原本已折)）'])];
     Object.keys(need).forEach(function (mid) {
       var m = src.matById[mid], rr = r3.length + 1;
-      r3.push([{ v: m ? (m.code || '') : '', st: B }, { v: m ? m.name : mid, st: B }, { v: need[mid], st: N }, { v: num(A[mid]), st: N }, { v: Math.max(0, need[mid] - num(A[mid])), f: 'MAX(0,C' + rr + '-D' + rr + ')', st: N }, { v: need[mid] ? num(A[mid]) / need[mid] : 0, f: 'IF(C' + rr + '=0,0,D' + rr + '/C' + rr + ')', st: Object.assign({ numFmt: 10 }, N) }]);
+      var netN = Math.max(0, need[mid] - num(baseOf[mid]));
+      r3.push([{ v: m ? (m.code || '') : '', st: B }, { v: m ? m.name : mid, st: B }, { v: need[mid], st: N }, { v: num(baseOf[mid]), st: N }, { v: num(A[mid]), st: N }, { v: Math.max(0, netN - num(A[mid])), f: 'MAX(0,C' + rr + '-D' + rr + '-E' + rr + ')', st: N }, { v: netN ? num(A[mid]) / netN : 0, f: 'IF(C' + rr + '-D' + rr + '<=0,0,E' + rr + '/(C' + rr + '-D' + rr + '))', st: Object.assign({ numFmt: 10 }, N) }]);
     });
     // ④ 設定
     var r4 = [[{ v: '目前行事曆設定（影響上面的數字）', st: { bold: true, size: 16 } }], [], hd(['項目', '設定值']),
@@ -1000,7 +997,7 @@
     var blob = X.buildXlsx([
       { name: '計算明細', widths: [14, 24, 12, 11, 16, 10, 10, 9, 10, 34, 11], rows: r1 },
       { name: '各盒子全檔期要用', widths: [14, 28, 24, 11, 10, 11], rows: r2 },
-      { name: '進度', widths: [14, 28, 12, 12, 10, 10], rows: r3 },
+      { name: '進度', widths: [14, 28, 12, 11, 11, 11, 20], rows: r3 },
       { name: '設定', widths: [40, 28], rows: r4 }
     ]), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = '全檔期要用_計算明細_' + stamp + '.xlsx';
@@ -1092,7 +1089,7 @@
   function needInfo() {
     try {
       var R = build(), p = params();
-      return { ok: true, need: R.allGross || R.allNeed || {}, net: R.allNeed || {}, base: R.allBase || {}, fold: actSum('fold'), from: validDate(p.actFrom) ? p.actFrom : '' };
+      return { ok: true, need: R.allNeed || {}, base: R.allBase || {}, fold: actSum('fold'), from: validDate(p.actFrom) ? p.actFrom : '' };
     } catch (e) { return { ok: false }; }
   }
 
