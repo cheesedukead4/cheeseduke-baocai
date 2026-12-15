@@ -44,7 +44,7 @@
   var GROUP_SHORT = { egg10: '蛋捲', box8: '費雪8入', box5: '費雪5入', other: '其他' };
   var DIRECT = ['jingzhan', 'a11']; // 直送門市：京站、A11（蛋捲）
   var FIXED_HOLIDAYS = [['01-01', '元旦'], ['02-28', '和平紀念日'], ['04-04', '兒童節'], ['05-01', '勞動節'], ['09-28', '教師節'], ['10-10', '國慶日'], ['10-25', '臺灣光復節'], ['12-25', '行憲紀念日']];
-  var DEF = { eggTotal: 0, fromArr: '', actFrom: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
+  var DEF = { eggTotal: 0, fromArr: '', actFrom: '', noPackWeeks: '', learn: true, learnDays: 60, hours: 2, ratio: 80, lookahead: 5, base: 3, priceFold: 3.5, pricePack: 1.5, scrap: 2, err: 0.5, pctEgg: 100, pctFee: 100, direct: true, useGiftStock: true };
   var DEF_PACK_SEC = { egg10: 30, box8: 30, box5: 30, other: 30 };
   var MIN_BLOCK = 10; // 一次至少折幾個（不到又不是剛好折完就不排）
 
@@ -116,6 +116,11 @@
     return out;
   }
   function actDayTotal(d, kind) { var x = actStore()[d], t = 0; x = isObj(x) && isObj(x[kind]) ? x[kind] : null; if (x) Object.keys(x).forEach(function (k) { t += num(x[k]); }); return t; }
+  // 蛋捲不裝盒的週：設定 noPackWeeks（逗號分隔的週一日期）；這幾週的蛋捲不排裝盒（折盒照排），也不算進全檔期要裝的盒數
+  function noPackSet(p) {
+    var o = {}; String((p && p.noPackWeeks) || '').split(/[\s,，、]+/).forEach(function (d) { if (validDate(d)) o[mondayOf(d)] = true; });
+    return o;
+  }
   // 原本場內已折好的盒子：登記折盒之前就有的已折盒＝初始庫存的已折盒（含舊折盒統計）＋ actFrom 之前的折盒／使用登記（沒設 actFrom＝只有初始庫存）。
   // 從 actFrom 起登記的折盒算「實際已折」，不重複扣。全檔期要用要先扣掉它。
   function baseFolded(mid, onlyInit) {
@@ -413,7 +418,8 @@
     var res = { p: p, start: start, hol: hol, today: today, src: src, items: items, stockUsed: stockUsed, dates: [] };
     // 全檔期（含已經過去的週）要裝幾盒、每種盒子要用幾個：進度的目標
     var allPack = {}, allNeed = {};
-    src.entries.forEach(function (e) { var g = src.gifts[e.pid]; allPack[g.grp] = (allPack[g.grp] || 0) + e.qty; g.mats.forEach(function (x) { allNeed[x.mid] = (allNeed[x.mid] || 0) + e.qty * x.qty; }); });
+    var noPk = noPackSet(p);
+    src.entries.forEach(function (e) { var g = src.gifts[e.pid]; if (!(g.egg && noPk[mondayOf(e.arr)])) allPack[g.grp] = (allPack[g.grp] || 0) + e.qty; g.mats.forEach(function (x) { allNeed[x.mid] = (allNeed[x.mid] || 0) + e.qty * x.qty; }); });
     // 全檔期要用＝總用量（不扣庫存）；原本場內已折好的另外記在 allBase，「尚須折盒」＝全檔期要用 － 原本已折 － 實際已折
     var allBase = {};
     Object.keys(allNeed).forEach(function (mid) { allNeed[mid] = Math.ceil(num(allNeed[mid]) - 1e-9); allBase[mid] = baseFolded(mid); });
@@ -458,7 +464,8 @@
     groups.forEach(function (g) { packG[g] = dates.map(function () { return 0; }); });
     Object.keys(packP).forEach(function (pid) {
       var g = src.gifts[pid].grp;
-      packP[pid].forEach(function (q, i) { packG[g][i] += q; packSec[i] += q * p.packSec[g] * errF; });
+      var eggNo = src.gifts[pid].egg;
+      packP[pid].forEach(function (q, i) { if (eggNo && noPk[mondayOf(dates[i])]) return; packG[g][i] += q; packSec[i] += q * p.packSec[g] * errF; });
     });
     // 要折的盒子：依禮盒種類（蛋捲→費雪 8 入→費雪 5 入→其他）、配方順序
     var order = [], seen = {};
@@ -741,6 +748,16 @@
       '<p class="small" style="margin:8px 0 0">計畫＝行事曆排的量；<b>實際＝上面「每天實際」填的累計</b>（計件照合格數、實際欄為準）。折壞（報廢 ' + fmt(num(p.scrap), 1) + '%）、裝錯重裝（' + fmt(num(p.err), 1) + '%）的時間已經算進每天需要的工時，但不另外計件。同一天最多 ' + R.tot.maxPeople + ' 人。</p>';
   }
 
+  // 蛋捲不裝盒的週：行事曆每一週一個勾選
+  function noPackField(R) {
+    var weeks = [], seen = {}, on = noPackSet(R.p);
+    (R.dates || []).forEach(function (d) { var m = mondayOf(d); if (!seen[m]) { seen[m] = true; weeks.push(m); } });
+    Object.keys(on).forEach(function (m) { if (!seen[m]) { seen[m] = true; weeks.push(m); } });
+    weeks.sort();
+    if (!weeks.length) return '';
+    return '<div class="x-field"><span>蛋捲不裝盒的週（勾選的那一週，蛋捲不排裝盒；折盒照排，也不算進全檔期要裝）</span><div style="display:flex;flex-wrap:wrap;gap:6px 14px">' +
+      weeks.map(function (m, i) { return '<label class="x-check"><input type="checkbox" data-pnw="' + m + '"' + (on[m] ? ' checked' : '') + '> 第 ' + (i + 1) + ' 週（' + md(m) + '）</label>'; }).join('') + '</div></div>';
+  }
   function settingsHtml(R) {
     var p = R.p, inp = function (k, label, val, type, step, hint) {
       return '<label class="x-field"><span>' + esc(label) + '</span><input type="' + (type || 'number') + '" data-pp="' + k + '" value="' + esc(val) + '"' + (step ? ' step="' + step + '"' : '') + (type === 'number' || !type ? ' min="0"' : '') + '>' + (hint ? '<small class="pc-hint">' + esc(hint) + '</small>' : '') + '</label>';
@@ -751,6 +768,7 @@
       inp('actFrom', '實際折盒：只算這天（含）以後的折盒頁登記', validDate(p.actFrom) ? p.actFrom : '', 'date', '', '空白＝折盒頁所有登記都算進進度；如果舊檔期的折盒也在裡面，填這次開始折盒的日期') +
       inp('eggTotal', '蛋捲總需求固定為（盒）', num(p.eggTotal) > 0 ? p.eggTotal : '', 'number', '1', '空白＝照業績預估；填了就把蛋捲總需求調成這個數字：比預估多的從最早到貨的批次扣，比預估少的補在最後一批') +
       inp('fromArr', '只排這天（含）以後到貨的批次', validDate(p.fromArr) ? p.fromArr : '', 'date', '', '空白＝全部；之前到貨、已經折裝好或不歸這裡處理的批次就不排、也不算進總需求') +
+      noPackField(R) +
       inp('hours', '每人每天工時（預設，小時）', p.hours, 'number', '0.5') +
       inp('base', '先折期間每天至少幾人', p.base, 'number', '1') +
       inp('p1End', '先折期限（這天前要折到先折上限）', R.p1End || '', 'date') +
@@ -807,11 +825,12 @@
     var diffBanner = diffTxt ? X.ui.banner('warn', '你手動改的裝盒量讓總量和預估需求不一樣：' + esc(diffTxt) + '。要調整請改其他天的裝盒量，或清空改回系統建議。') : '';
     var warnBanner = diffBanner + (t.warnDays ? X.ui.banner('bad', '有 ' + t.warnDays + ' 天人力不夠（行事曆紅字）：請在那幾天或前幾天加人、加時數，或把人數改回系統建議。') :
       (sim.unplaced > 0 ? X.ui.banner('warn', '還有 ' + fmt(sim.unplaced) + ' 個盒子排不進去，請加人或加時數。') : ''));
+    var npw = Object.keys(noPackSet(R.p)).sort(), noPackNote = npw.length ? '蛋捲 ' + npw.map(function (d) { return md(d) + ' 那一週'; }).join('、') + '不排裝盒（折盒照排）。' : '';
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
     el.innerHTML = intro + learnNote(R) + kpis + warnBanner + progressCard(R) +
-      X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
+      X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + noPackNote + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
       actualCard(R) +
       foldCard('要折的盒子（每個盒子排了多少、還沒排到多少）', matsTable(R)) +
       foldCard('計件資料', payTable(R)) +
@@ -871,6 +890,12 @@
       });
       return;
     }
+    if (t.dataset.pnw) {
+      var cur = noPackSet(params()); if (t.checked) cur[t.dataset.pnw] = true; else delete cur[t.dataset.pnw];
+      var nv = Object.keys(cur).sort().join(',') || null;
+      saveAndRender(el, function (o) { setParam(o, 'noPackWeeks', nv); });
+      return;
+    }
     if (t.dataset.pp) {
       var key = t.dataset.pp, val;
       if (t.type === 'checkbox') val = t.checked;
@@ -922,7 +947,7 @@
   function bind(el) {
     if (el._pcBound) return;
     el._pcBound = true;
-    el.addEventListener('change', function (e) { if (e.target.closest('[data-pc],[data-pp],[data-ps],[data-pm],[data-ac],[data-pq]')) onChange(el, e); });
+    el.addEventListener('change', function (e) { if (e.target.closest('[data-pc],[data-pp],[data-pnw],[data-ps],[data-pm],[data-ac],[data-pq]')) onChange(el, e); });
     el.addEventListener('click', function (e) { onClick(el, e); });
     el.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('pc-set')) view.open = e.target.open; if (e.target.classList && e.target.classList.contains('pc-adj')) view.adj[e.target.dataset.adj] = e.target.open; }, true);
     el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input[data-pc],input[data-pp],input[data-ps],input[data-pm],input[data-ac],input[data-pq]')) e.target.blur(); });
