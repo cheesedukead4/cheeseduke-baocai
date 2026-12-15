@@ -118,8 +118,8 @@
   function actDayTotal(d, kind) { var x = actStore()[d], t = 0; x = isObj(x) && isObj(x[kind]) ? x[kind] : null; if (x) Object.keys(x).forEach(function (k) { t += num(x[k]); }); return t; }
   // 原本場內已折好的盒子：登記折盒之前就有的已折盒＝初始庫存的已折盒（含舊折盒統計）＋ actFrom 之前的折盒／使用登記（沒設 actFrom＝只有初始庫存）。
   // 從 actFrom 起登記的折盒算「實際已折」，不重複扣。全檔期要用要先扣掉它。
-  function baseFolded(mid) {
-    var from = store().params && validDate(store().params.actFrom) ? store().params.actFrom : '', st = null, b = 0;
+  function baseFolded(mid, onlyInit) {
+    var from = !onlyInit && store().params && validDate(store().params.actFrom) ? store().params.actFrom : '', st = null, b = 0;
     try { st = window.CMSStock && CMSStock.material ? CMSStock.material(mid) : null; } catch (e) { st = null; }
     var pt = (st && st.parts) || {};
     b = num(pt.initFolded) + num(pt.legacyFolded);
@@ -1098,6 +1098,6 @@
     title: '折盒裝盒行事曆', sub: '依業績預估與已折盒庫存，排每天要幾個人、折多少、裝多少（每天人數、時數可改）',
     icon: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h3v3h-3z"/>',
     render: function (el) { render(el); },
-    _fn: { needInfo: needInfo, summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
+    _fn: { needInfo: needInfo, baseFolded: baseFolded, summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
   });
 })(window.CMSX);
