@@ -571,21 +571,10 @@
     d.foldPct = pctOf(d.df, d.tn); d.packPct = pctOf(d.dp, d.tp);
     return d;
   }
-  // 行事曆最上方：總需求（全檔期要折幾個盒子〔禮盒折合成盒子的量〕、要裝幾盒禮盒）與目前完成
   function learnNote(R) {
     var rows = (R.mats || []).filter(function (m) { return m.secSrc === 'learn' && LEARN[m.id]; });
     if (!rows.length) return '';
     return X.ui.banner('info', '<b>折盒效率已依實際折盒紀錄調整</b>（折盒頁有填人員、起訖時間的場次）：' + rows.map(function (m) { var L = LEARN[m.id]; return esc(m.short) + ' ' + fmt(L.base) + ' → <b>' + fmt(L.sec) + '</b> 秒／個（每人每小時約 ' + fmt(L.perHour, 1) + ' 個，' + L.sess + ' 場）'; }).join('；') + '。紀錄越多越準；到「設定」可以關閉或手動指定秒數。');
-  }
-  function topSummary(R) {
-    var pd = progressData(R);
-    if (!pd.mats.length && !pd.groups.length) return '';
-    var chip = function (label, q, title) { return '<span class="pc-chip pc-cf" title="' + esc(title || label) + '">' + esc(label) + ' <b>' + fmt(q) + '</b></span>'; };
-    var foldChips = pd.mats.filter(function (m) { return m.target > 0; }).map(function (m) { return chip(m.short, m.target, m.name); }).join('');
-    var packChips = pd.groups.filter(function (g) { return g.target > 0; }).map(function (g) { return '<span class="pc-chip pc-cp" title="' + esc(GROUP_LABEL[g.g]) + '">' + esc(GROUP_SHORT[g.g]) + ' <b>' + fmt(g.target) + '</b></span>'; }).join('');
-    return '<div class="pc-top"><div class="pc-top-h">總需求<small>（全檔期；蛋捲' + (R.p.direct ? '已扣直送門市' : '含直送門市') + '）</small></div>' +
-      '<div class="pc-top-b"><div class="pc-top-c"><div class="pc-top-t"><i class="pc-tp">裝</i>裝盒量 <b>' + fmt(pd.tp) + '</b> 盒<span class="pc-top-d">已裝 ' + fmt(pd.dp) + '（' + pd.packPct + '%）</span></div><div class="pc-top-ch">' + (packChips || '<small>沒有</small>') + '</div></div>' +
-      '<div class="pc-top-c"><div class="pc-top-t"><i class="pc-tf">折</i>折盒量（總需求折合）<b>' + fmt(pd.tf) + '</b> 個<span class="pc-top-d">原本已折 ' + fmt(pd.tb) + '、實際已折 ' + fmt(pd.df) + '（' + pd.foldPct + '%）、<b>尚須折盒 ' + fmt(pd.tl) + '</b></span></div><div class="pc-top-ch">' + (foldChips || '<small>沒有</small>') + '</div></div></div></div>';
   }
   // 全檔期要用：計算明細（每個禮盒、每個批次怎麼算出盒數，再乘配方成各盒子的個數）
   function calcCard(R) {
@@ -616,7 +605,7 @@
       return '<tr><td>' + esc(m ? X.materialLabel(m) : mid) + '</td><td class="small">' + parts.join('<br>') + '</td><td class="num"><b>' + fmt(gross) + '</b></td><td class="num">' + (base ? '−' + fmt(base) : '0') + '</td><td class="num">' + fmt(Math.max(0, gross - base)) + '</td></tr>';
     }).join('');
     var t2 = '<p class="small" style="margin:10px 0 4px"><b>再乘配方，得到各盒子「全檔期要用」</b>；另外列出原本場內已折好的（登記折盒之前就有的已折盒' + (validDate(p.actFrom) ? '，算到 ' + p.actFrom + ' 的前一天' : '，只算初始庫存') + '），扣掉後再減「實際已折」就是「尚須折盒」（見上面「目前進度」）</p><div class="tablewrap"><table class="x-table"><thead><tr><th>盒子</th><th>算式（禮盒採用盒數 × 每盒用量）</th><th class="num">全檔期要用（個）</th><th class="num">原本已折</th><th class="num">扣原本已折後</th></tr></thead><tbody>' + mrows + '</tbody></table></div>';
-    return X.ui.card('全檔期要用：計算明細', '<div style="margin:0 0 8px"><button type="button" class="btn primary" data-act="calc-xlsx">匯出 Excel（計算明細、各盒子要用、進度）</button></div><details><summary class="small">展開看每個禮盒、每個批次的算法與數字（最上方的總需求、折盒頁的「今年預估需要」都是這裡的合計）</summary>' +
+    return X.ui.card('全檔期要用：計算明細', '<div style="margin:0 0 8px"><button type="button" class="btn primary" data-act="calc-xlsx">匯出 Excel（計算明細、各盒子要用、進度）</button></div><details><summary class="small">展開看每個禮盒、每個批次的算法與數字（上面「目前進度」的全檔期要用、折盒頁的「今年預估需要」都是這裡的合計）</summary>' +
       '<p class="small" style="margin:8px 0">算法：<b>每個禮盒每週的預估（各單位加總）</b> → 蛋捲<b>扣掉京站、A11 直送</b>' + (p.direct ? '' : '（目前設定：不扣）') + ' → <b>× 採購％</b>（蛋捲 ' + fmt(num(p.pctEgg), 0) + '%、費雪 ' + fmt(num(p.pctFee), 0) + '%）→ 進位成整數 = 本批盒數 → 依設定排除或調整 → <b>採用盒數</b>；各盒子個數 = 採用盒數 × 配方每盒用量。目前採用合計：' + esc(gtxt || '—') + '。</p>' + t1 + t2 + '</details>');
   }
   function progressCard(R) {
@@ -721,6 +710,8 @@
     return out + '</div>';
   }
 
+  // 次要的明細卡：預設收合，點標題展開（版面最上方留給進度與行事曆）
+  function foldCard(title, body) { return X.ui.card(title, '<details><summary class="small">展開</summary>' + body + '</details>'); }
   function matsTable(R) {
     var rows = R.mats.map(function (m) {
       var pool = R.pools[m.pool], short = pool && pool.need > pool.unf + 1e-6 && pool.mats[0] === m;
@@ -800,19 +791,17 @@
     var intro = '<p class="small" style="margin:0 0 12px">依「業績預估」每週的盒數（到貨日＝區間起往前一週的星期三，當週三～五裝完）和包材已折盒庫存，排每天要來幾個人、折多少、裝多少。' +
       '<b>每天的人數、時數都可以改</b>（改過的格子有金框，清空就改回系統建議），折盒數量會跟著重新分配。只影響這一頁，不會改庫存。</p>';
     if (!R.dates.length) {
-      el.innerHTML = intro + (R.allNeed ? topSummary(R) + progressCard(R) : '') + X.ui.empty('從 ' + md(R.start) + ' 起沒有要裝的禮盒：請先到「業績預估」填這次檔期的預估，或檢查「設定」的開始日期。') + (R.allNeed ? actualCard(R) : '') + settingsHtml(R);
+      el.innerHTML = intro + (R.allNeed ? progressCard(R) : '') + X.ui.empty('從 ' + md(R.start) + ' 起沒有要裝的禮盒：請先到「業績預估」填這次檔期的預估，或檢查「設定」的開始日期。') + (R.allNeed ? actualCard(R) : '') + settingsHtml(R);
       bind(el); return;
     }
-    var t = R.tot, sim = R.sim, first = R.dates[0], last = R.dates[R.dates.length - 1], pg = progressData(R);
+    var t = R.tot, sim = R.sim, first = R.dates[0], last = R.dates[R.dates.length - 1];
     var kpis = X.ui.kpis([
       { label: '要來的天數', value: t.days + ' 天', tone: 'info', sub: md(first) + '～' + md(last) },
       { label: '總人次', value: fmt(t.shifts) + ' 人次', tone: 'info', sub: '同一天最多 ' + t.maxPeople + ' 人' },
       { label: '需要／排定工時', value: hrs(t.needSec) + '／' + hrs(t.capSec), tone: t.needSec > t.capSec + 1 ? 'bad' : 'ok', sub: '小時（含報廢、重裝）' },
       { label: '計件金額（約）', value: money(t.pay) + ' 元', tone: 'muted', sub: '折 ' + fmt(t.fold) + ' 個、裝 ' + fmt(t.pack) + ' 盒' },
       { label: '先折 ' + fmt(num(R.p.ratio)) + '%', value: sim.p1Idx >= 0 ? md(R.dates[sim.p1Idx]) + ' 折完' : '折不到', tone: sim.p1Idx >= 0 && R.dates[sim.p1Idx] <= R.p1End ? 'ok' : 'warn', sub: '期限 ' + md(R.p1End) },
-      { label: '全部折完', value: sim.allIdx >= 0 ? md(R.dates[sim.allIdx]) : '還有 ' + fmt(sim.unplaced) + ' 個', tone: sim.allIdx >= 0 ? 'ok' : 'bad', sub: '補折從 ' + md(R.reserveStart) + ' 起' },
-      { label: '折盒進度', value: pg.foldPct + '%', tone: pg.tf ? (pg.foldPct >= 100 ? 'ok' : 'info') : 'muted', sub: '實際 ' + fmt(pg.df) + '／' + fmt(pg.tf) + ' 個' },
-      { label: '裝盒進度', value: pg.packPct + '%', tone: pg.tp ? (pg.packPct >= 100 ? 'ok' : 'info') : 'muted', sub: '實際 ' + fmt(pg.dp) + '／' + fmt(pg.tp) + ' 盒' }
+      { label: '全部折完', value: sim.allIdx >= 0 ? md(R.dates[sim.allIdx]) : '還有 ' + fmt(sim.unplaced) + ' 個', tone: sim.allIdx >= 0 ? 'ok' : 'bad', sub: '補折從 ' + md(R.reserveStart) + ' 起' }
     ]);
     var diffTxt = Object.keys(R.packDiff || {}).map(function (g) { return GROUP_LABEL[g] + '排定的總量比需求' + (R.packDiff[g] > 0 ? '多 ' : '少 ') + fmt(Math.abs(R.packDiff[g])) + ' 盒'; }).join('、');
     var diffBanner = diffTxt ? X.ui.banner('warn', '你手動改的裝盒量讓總量和預估需求不一樣：' + esc(diffTxt) + '。要調整請改其他天的裝盒量，或清空改回系統建議。') : '';
@@ -821,11 +810,12 @@
     var stockNote = Object.keys(R.stockUsed).length ? '已經裝好的禮盒先抵掉：' + Object.keys(R.stockUsed).map(function (pid) { var g = R.src.gifts[pid]; return esc((g && g.p && g.p.name) || pid) + ' ' + fmt(R.stockUsed[pid]) + ' 盒'; }).join('、') + '。' : '';
     var legend = '<div class="pc-legend"><span><i class="pc-tf">折</i>折盒</span><span><i class="pc-tp">裝</i>裝盒</span><span><span class="pc-arr">★到貨</span>禮盒到貨日</span><span><input type="number" class="pc-fixed" value="3" disabled aria-hidden="true" tabindex="-1">改過（固定）</span>' +
       '<button type="button" class="btn primary" data-act="print">列印一頁版（可存成 PDF）</button></div>';
-    el.innerHTML = intro + learnNote(R) + topSummary(R) + kpis + warnBanner + progressCard(R) + calcCard(R) +
+    el.innerHTML = intro + learnNote(R) + kpis + warnBanner + progressCard(R) +
       X.ui.card('行事曆（' + md(first) + '～' + md(last) + '）', legend + calendarHtml(R) + '<p class="small" style="margin:10px 0 0">蛋捲' + (R.p.direct ? '已扣掉 A11、京站直送門市的量' : '含直送門市') + '；數字都是合格數。' + stockNote + '人數是「系統建議」：先折期限（' + md(R.p1End) + '）前每天至少 ' + num(R.p.base) + ' 人，有缺盒就往前加人，最後扣掉用不到的人。</p>') +
       actualCard(R) +
-      X.ui.card('要折的盒子', matsTable(R)) +
-      X.ui.card('計件資料', payTable(R)) +
+      foldCard('要折的盒子（每個盒子排了多少、還沒排到多少）', matsTable(R)) +
+      foldCard('計件資料', payTable(R)) +
+      calcCard(R) +
       settingsHtml(R);
     bind(el);
   }

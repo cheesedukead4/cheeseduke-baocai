@@ -611,7 +611,7 @@
   function makeQuick(cfg) {
     var TYPE_KEYS = cfg.types;
   // date：'' 代表今天；note：備註；vals[包材 id][類型]：輸入框裡的原始字串（頁面被整頁重畫時用來還原）
-  var qe = { regBack: 0, view: '', note: '', dept: '', worker: '', effFrom: '', effTo: '', ngFrom: '', ngTo: '', ngDept: '', ngMat: '', from: '', to: '', auto: Object.create(null), vals: Object.create(null) };
+  var qe = { tab: 'range', regBack: 0, view: '', note: '', dept: '', worker: '', effFrom: '', effTo: '', ngFrom: '', ngTo: '', ngDept: '', ngMat: '', from: '', to: '', auto: Object.create(null), vals: Object.create(null) };
   // 登記日期：今天，或昨天補登（qe.regBack＝0 今天、1 昨天）
   function regDate() { return shiftDate(X.today(), -(qe.regBack === 1 ? 1 : 0)); }
   function regOptions() {
@@ -771,18 +771,18 @@
     if (!dateOk(qe.from)) qe.from = d.slice(0, 8) + '01';
     if (!dateOk(qe.to)) qe.to = d;
     var rbtn = function (act, text) { return '<button type="button" class="btn gray" data-act="' + act + '" style="min-height:34px;padding:4px 10px">' + text + '</button>'; };
-    html += X.ui.card('數量統計（' + cfg.short + '）',
+    var rangeBody =
       '<div data-box="qe-range-top"></div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px"><b>日期區間</b>' +
       '<input type="date" data-qe="from" aria-label="起" value="' + esc(qe.from) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit"> ～ ' +
       '<input type="date" data-qe="to" aria-label="迄" value="' + esc(qe.to) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit">' +
       rbtn('rg-today', '今天') + rbtn('rg-7', '最近 7 天') + rbtn('rg-month', '本月') + '</div>' +
-      '<div data-box="qe-range-out"></div>');
+      '<div data-box="qe-range-out"></div>';
     if (cfg.dept) {
       if (!dateOk(qe.ngFrom)) qe.ngFrom = d.slice(0, 8) + '01';
       if (!dateOk(qe.ngTo)) qe.ngTo = d;
       var nbtn = function (act, text) { return '<button type="button" class="btn gray" data-act="' + act + '" style="min-height:34px;padding:4px 10px">' + text + '</button>'; };
-      html += X.ui.card('NG 統計（折盒NG、進貨NG）',
+      var ngBody =
         '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px"><b>日期區間</b>' +
         '<input type="date" data-qe="ngfrom" aria-label="起" value="' + esc(qe.ngFrom) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit"> ～ ' +
         '<input type="date" data-qe="ngto" aria-label="迄" value="' + esc(qe.ngTo) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit">' +
@@ -791,15 +791,24 @@
         '<label class="small" style="display:inline-flex;gap:6px;align-items:center"><b>折盒部門</b><select data-qe="ngdept" aria-label="折盒部門篩選" style="min-height:34px"></select></label>' +
         '<label class="small" style="display:inline-flex;gap:6px;align-items:center"><b>包材品項</b><select data-qe="ngmat" aria-label="包材品項篩選" style="min-height:34px;max-width:260px"></select></label>' +
         nbtn('ng-clear', '清除篩選') + '</div>' +
-        '<div data-box="qe-ng-out"></div>');
+        '<div data-box="qe-ng-out"></div>';
       if (!dateOk(qe.effFrom)) qe.effFrom = d.slice(0, 8) + '01';
       if (!dateOk(qe.effTo)) qe.effTo = d;
-      html += X.ui.card('折盒效率統計（每人折盒總數、NG、效率）',
+      var effBody =
         '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px"><b>日期區間</b>' +
         '<input type="date" data-qe="efffrom" aria-label="起" value="' + esc(qe.effFrom) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit"> ～ ' +
         '<input type="date" data-qe="effto" aria-label="迄" value="' + esc(qe.effTo) + '" style="padding:6px;border:1px solid var(--line-strong);border-radius:8px;font:inherit">' +
         '<button type="button" class="btn primary" data-act="eff-export" style="min-height:34px">匯出 Excel</button></div>' +
-        '<div data-box="qe-eff-out"></div>');
+        '<div data-box="qe-eff-out"></div>';
+      // 數量、NG、效率三張統計合成一張卡，用分頁切換（三個區塊都留在畫面上，只是隱藏，原本的更新邏輯不用動）
+      var TABS = [['range', '數量'], ['ng', 'NG（折盒NG、進貨NG）'], ['eff', '效率（每人折盒總數、NG、效率）']];
+      if (!TABS.some(function (t) { return t[0] === qe.tab; })) qe.tab = 'range';
+      var pane = function (k, body) { return '<div data-qpane="' + k + '"' + (qe.tab === k ? '' : ' hidden') + '>' + body + '</div>'; };
+      html += X.ui.card('統計（' + cfg.short + '）',
+        '<div class="x-tabs" role="tablist">' + TABS.map(function (t) { return '<button type="button" role="tab" data-act="qe-tab" data-tab="' + t[0] + '" class="' + (qe.tab === t[0] ? 'active' : '') + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>' +
+        pane('range', rangeBody) + pane('ng', ngBody) + pane('eff', effBody));
+    } else {
+      html += X.ui.card('數量統計（' + cfg.short + '）', rangeBody);
     }
     html += '<div data-box="qe-records"></div><div data-box="qe-links"></div>';
     el.innerHTML = html;
@@ -1135,7 +1144,12 @@
       var a = actOf(e);
       if (!a || a.disabled) return;
       var act = a.dataset.act;
-      if (act === 'qe-submit') submitQuick(el);
+      if (act === 'qe-tab') {
+        qe.tab = a.dataset.tab;
+        q$$(el, '[data-qpane]').forEach(function (p) { p.hidden = p.getAttribute('data-qpane') !== qe.tab; });
+        q$$(el, '[data-act="qe-tab"]').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === qe.tab); });
+      }
+      else if (act === 'qe-submit') submitQuick(el);
       else if (act === 'qe-clear') clearQuick(el, true);
       else if (act === 'rg-today' || act === 'rg-7' || act === 'rg-month') {
         var t0 = X.today();
