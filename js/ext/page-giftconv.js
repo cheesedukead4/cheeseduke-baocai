@@ -250,7 +250,7 @@
     });
     var nRows = Math.max(grid.length, row), rows = [];
     for (var i = 0; i < nRows; i++) { var rw = grid[i] || [], out = []; for (var j = 0; j < 8; j++) out.push(rw[j] == null ? '' : rw[j]); rows.push(out); }
-    var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1'], rowHeights: { 0: 42 } }]), a = document.createElement('a');
+    var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1'], rowHeights: { 0: 42 }, page: { orient: 'portrait', fit: true, center: true, margin: 0.4, footer: true, titles: '$1:$2' } }]), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = '禮盒換算_' + st.date + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);

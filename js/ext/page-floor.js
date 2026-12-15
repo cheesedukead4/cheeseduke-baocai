@@ -525,7 +525,7 @@
   function xmlEsc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function colName(i) { var n = i + 1, o = ''; while (n > 0) { var m = (n - 1) % 26; o = String.fromCharCode(65 + m) + o; n = Math.floor((n - 1) / 26); } return o; }
   function sheetXml(sh, reg) {
-    var o = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0">' + (sh.noFreeze ? '' : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>') + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>';
+    var o = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' + (sh.page && sh.page.fit ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '') + '<sheetViews><sheetView workbookViewId="0">' + (sh.noFreeze ? '' : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>') + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>';
     if (sh.widths) o += '<cols>' + sh.widths.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols>';
     o += '<sheetData>';
     sh.rows.forEach(function (row, ri) {
@@ -543,6 +543,14 @@
     });
     o += '</sheetData>';
     if (sh.merges && sh.merges.length) o += '<mergeCells count="' + sh.merges.length + '">' + sh.merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>';
+    // 列印設定 page：{ orient: 'portrait'|'landscape'（預設直式）, fit: 寬度縮到一頁（高度自動分頁）, center: 水平置中, margin: 邊界（英吋）, footer: true＝頁尾「第 x／y 頁」}；紙張一律 A4
+    if (sh.page) {
+      var pg = sh.page, mg = pg.margin != null ? pg.margin : 0.4;
+      if (pg.center) o += '<printOptions horizontalCentered="1"/>';
+      o += '<pageMargins left="' + mg + '" right="' + mg + '" top="' + (Math.round((mg + 0.2) * 100) / 100) + '" bottom="' + (Math.round((mg + 0.3) * 100) / 100) + '" header="0.3" footer="0.3"/>';
+      o += '<pageSetup paperSize="9" orientation="' + (pg.orient === 'landscape' ? 'landscape' : 'portrait') + '"' + (pg.fit ? ' fitToWidth="1" fitToHeight="0"' : '') + '/>';
+      if (pg.footer) o += '<headerFooter><oddFooter>&amp;C第 &amp;P ／ &amp;N 頁</oddFooter></headerFooter>';
+    }
     return o + '</worksheet>';
   }
   // 自訂樣式 { bold, size, color, fill, border, align, valign, wrap, numFmt }：登記起來，樣式編號從 10 開始（0～9 是原本固定的樣式）
@@ -560,7 +568,7 @@
     ct += '</Types>';
     var rels = head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
     var wb = head + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>' +
-      sheets.map(function (sh, k) { return '<sheet name="' + xmlEsc(sh.name) + '" sheetId="' + (k + 1) + '" r:id="rId' + (k + 1) + '"/>'; }).join('') + '</sheets><calcPr fullCalcOnLoad="1"/></workbook>';
+      sheets.map(function (sh, k) { return '<sheet name="' + xmlEsc(sh.name) + '" sheetId="' + (k + 1) + '" r:id="rId' + (k + 1) + '"/>'; }).join('') + '</sheets>' + (function () { var dn = sheets.map(function (sh, k) { return sh.page && sh.page.titles ? '<definedName name="_xlnm.Print_Titles" localSheetId="' + k + '">\'' + String(sh.name).replace(/'/g, "''") + '\'!' + sh.page.titles + '</definedName>' : ''; }).join(''); return dn ? '<definedNames>' + dn + '</definedNames>' : ''; })() + '<calcPr fullCalcOnLoad="1"/></workbook>';
     var wbRels = head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map(function (sh, k) { return '<Relationship Id="rId' + (k + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (k + 1) + '.xml"/>'; }).join('') +
       '<Relationship Id="rId' + (n + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
     var xf = function (numFmt, font, fill) { return '<xf numFmtId="' + numFmt + '" fontId="' + font + '" fillId="' + fill + '" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>'; };
