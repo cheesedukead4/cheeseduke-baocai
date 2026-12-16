@@ -287,6 +287,59 @@
     });
   }
 
+  // ---------- 首頁：現貨更新時間＋「立即讀取現貨」按鈕（單條、禮盒兩個分頁上方）----------
+  var homeBusy = false;
+  function homeBarHtml() {
+    var o = X.get('hqStock') || {}, at = o.updatedAt, api = !!o.apiAt;
+    var ago = '';
+    if (at) { var m = Math.max(0, Math.round((Date.now() - Number(at)) / 60000)); ago = m < 1 ? '剛剛' : m < 60 ? m + ' 分鐘前' : m < 1440 ? Math.floor(m / 60) + ' 小時前' : Math.floor(m / 1440) + ' 天前'; }
+    var stale = at && Date.now() - Number(at) > 3 * 3600000;
+    return '<span class="small" style="color:' + (!at || stale ? 'var(--warn,#b45309)' : 'inherit') + '">現貨（入口網站總表）：' +
+      (at ? esc(ago) + '更新（' + esc(X.fmtTime(Number(at))) + '，' + (api ? 'API' : '書籤') + '）' : '還沒同步過') + '</span>' +
+      (X.isAdmin() ? ' <button type="button" class="btn primary" data-act="home-hq-sync" style="min-height:32px;padding:4px 12px"' + (homeBusy ? ' disabled' : '') + '>' + (homeBusy ? '讀取中…' : '立即讀取現貨') + '</button>' : '');
+  }
+  function paintHomeBar() {
+    ['single', 'gift'].forEach(function (k) {
+      var panel = document.querySelector('.home-table-panel[data-home-panel="' + k + '"]');
+      if (!panel) return;
+      var bar = panel.querySelector('.home-hq-bar');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'home-hq-bar';
+        bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 8px';
+        var wrap = panel.querySelector('.tablewrap');
+        if (!wrap) return;
+        wrap.parentNode.insertBefore(bar, wrap);
+      }
+      bar.innerHTML = homeBarHtml();
+    });
+  }
+  function homeSync() {
+    if (homeBusy || !X.isAdmin() || !root.CMSAuth || !CMSAuth.api) return;
+    homeBusy = true; paintHomeBar();
+    function done() { homeBusy = false; if (typeof root.renderDashboard === 'function') { try { root.renderDashboard(); } catch (e) {} } paintHomeBar(); }
+    CMSAuth.api('hqSync', {}).then(function (j) {
+      var r = j && j.ran;
+      X.toast(r ? (r.ok ? '已讀取現貨：' + apiMsg(r) : '讀取失敗：' + (r.message || r.error || '不明原因')) : '沒有執行同步（可能金鑰或排程還沒設定）');
+      if (r && r.ok && root.CMSCloud && CMSCloud.syncNow) CMSCloud.syncNow().then(done, done); else done();
+    }).catch(function (e) { X.toast('讀取失敗：' + (e && e.message || e)); done(); });
+  }
+  document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-act="home-hq-sync"]')) homeSync(); });
+  window.addEventListener('load', function () {
+    if (typeof root.renderDashboard === 'function' && !root.renderDashboard.__cmsxHqBar) {
+      var original = root.renderDashboard;
+      var wrapped = function () {
+        var r = original.apply(this, arguments);
+        try { paintHomeBar(); } catch (e) {}
+        return r;
+      };
+      wrapped.__cmsxHqBar = true;
+      // 與 home-dash.js 的包裝疊在一起：保留它設的旗標
+      Object.keys(original).forEach(function (k) { wrapped[k] = original[k]; });
+      root.renderDashboard = wrapped;
+    }
+  });
+
   X.registerPage({
     id: 'xHqStock', group: 'system', order: 4, stage: 'ready',
     title: '入口網站同步', sub: '從入口網站帶入現貨、預購單、實際銷售（訂單）',
