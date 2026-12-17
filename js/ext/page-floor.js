@@ -2025,7 +2025,7 @@
     id: 'xQuickFold', group: 'daily', order: 10, stage: 'ready', admin: true,
     title: '折盒', sub: '物管：折盒、折盒NG，可登記今天或昨天補登，今天與昨天的紀錄可修改',
     icon: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7.5v7M8.5 11h7"/><path d="M10.5 18h3"/>',
-    render: function (el) { renderQuickFold(el); }
+    render: function (el) { renderQuickFold(el); if (window.CMSVi) CMSVi.attach(el, 'xQuickFold'); } // 越南文切換按鈕（ext/i18n-vi.js）
   });
   X.registerPage({
     id: 'xQuickStock', group: 'daily', order: 11, stage: 'ready', admin: true,
