@@ -277,7 +277,20 @@
 
   // 還需折盒＝待裝盒－已折盒（最少 0）：本期上架的禮盒還要裝這麼多，扣掉已經折好的，剩下的要從未折盒折出來。
   // 共用袖套盒總包材（共用那一組裡名稱是「共用袖套盒」的）＝費雪、蛋捲各自還需折盒的合計（這些會從它的未折盒扣掉）
-  function materialToFoldRaw(mid) { return Math.max(0, round2(materialToPackRaw(mid) - materialRaw(mid).folded)); }
+  // 有排進「折盒裝盒行事曆」的盒子：還需折盒＝行事曆的「尚須折盒」（全檔期要用 － 原本已折 － 實際已折），首頁和行事曆同一個數字；
+  // 沒排進行事曆的（行事曆讀不到、或這個包材不在任何排程的禮盒裡）才用下面的舊算法（待裝盒－已折盒）。
+  function calFoldLeft(mid) {
+    try {
+      var pc = root.CMSX && root.CMSX.pages && root.CMSX.pages.xPackCal, m = pc && pc._fn && pc._fn.foldLeft ? pc._fn.foldLeft() : null;
+      if (m && Object.prototype.hasOwnProperty.call(m, String(mid))) return m[String(mid)];
+    } catch (e) {}
+    return null;
+  }
+  function materialToFoldRaw(mid) {
+    var c = calFoldLeft(mid);
+    if (c != null) return round2(c);
+    return Math.max(0, round2(materialToPackRaw(mid) - materialRaw(mid).folded));
+  }
   function materialToFold(mid) {
     var d = getDb(), ids = d ? poolIds(d, mid) : null;
     if (!ids) return materialToFoldRaw(mid);

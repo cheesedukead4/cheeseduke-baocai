@@ -1106,6 +1106,26 @@
   }
 
   // 給「折盒」頁讀的：行事曆算出的「全檔期要用」（每個盒子要折幾個）、實際已折、從哪天開始算
+  // 每個盒子的「尚須折盒」（和「目前進度」表同一個算法）：全檔期要用 － 原本已折 － 實際已折，最少 0。
+  // 首頁「還需折盒」用這個，兩邊數字才會一樣。只算有排進行事曆的盒子；同一輪畫面重畫內（0.4 秒）共用一次計算。
+  var _flMemo = null;
+  function foldLeft() {
+    var now = Date.now();
+    if (_flMemo && now - _flMemo.at < 400) return _flMemo.map;
+    var map = null;
+    try {
+      var p = params(), src = gather(p), need = {};
+      actReset();
+      src.entries.forEach(function (e) { var g = src.gifts[e.pid]; g.mats.forEach(function (x) { need[x.mid] = (need[x.mid] || 0) + e.qty * x.qty; }); });
+      var A = actSum('fold'); map = {};
+      Object.keys(need).forEach(function (mid) {
+        var tgt = Math.ceil(num(need[mid]) - 1e-9), base = Math.min(tgt, num(baseFolded(mid)));
+        map[mid] = Math.max(0, tgt - base - num(A[mid]));
+      });
+    } catch (e) { map = null; }
+    _flMemo = { at: now, map: map };
+    return map;
+  }
   function needInfo() {
     try {
       var R = build(), p = params();
@@ -1118,6 +1138,6 @@
     title: '折盒裝盒行事曆', sub: '依業績預估與已折盒庫存，排每天要幾個人、折多少、裝多少（每天人數、時數可改）',
     icon: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h3v3h-3z"/>',
     render: function (el) { render(el); },
-    _fn: { needInfo: needInfo, baseFolded: baseFolded, summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
+    _fn: { foldLeft: foldLeft, needInfo: needInfo, baseFolded: baseFolded, summary: summary, simulate: simulate, suggest: suggest, build: build, arrivalOf: arrivalOf, windowOf: windowOf, parseHolidays: parseHolidays, onePageHtml: onePageHtml }
   });
 })(window.CMSX);
