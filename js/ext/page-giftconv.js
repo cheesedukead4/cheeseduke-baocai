@@ -11,14 +11,17 @@
  *   內襯、隔板不同步：它們本來就由折盒的連動規則登記使用，同步會重複扣。可以用「同步到使用」開關關掉（db.giftConvLinkOff）。
  * 「從總表帶入」（2026-12-07）：按一下，雲端後端讀入口網站總表 API（daily-summary）那一天每個品號的數字，
  *   單條＝總需求量；禮盒＝總需求量－期初現貨（最少 0），填進數量欄。不會直接蓋掉你手填的，有衝突會先問。
- * 資料：db.giftConv = { 'YYYY-MM-DD': { 品項 id: 數量 } }（見 ext-core.js），所有人看到的一樣。
+ * 需求與現貨（2026-12-17）：每個禮盒填的是「需求盒數」，現貨（入口網站總表）填需求當下記一份快照；需撿貨＝需求和現貨取小、需裝＝需求－現貨（最少 0）。
+ *   只有「需裝」才換算單條、包材，也只有它記成「使用」；現貨夠的部分只列在撿貨清單，不扣任何數量。舊資料沒有現貨快照，現貨當 0，需裝＝需求，換算結果不變。
+ * 同一天可以換算好幾次：「第 1 次」存在日期底下，第 2 次以後存在 _r；單條、包材是當天各次加總。
+ * 資料：db.giftConv = { 'YYYY-MM-DD': { 品項 id: 需求, _s: { 品項 id: 現貨快照 }, _r: { '2': { q: { 品項 id: 需求 }, s: { 品項 id: 現貨快照 } } } } }（見 ext-core.js），所有人看到的一樣。
  * 換算只看目前進行中檔期的配方（db.recipes）與單條內容物（db.components）。
  */
 (function (X) {
   'use strict';
   if (!X) return;
   var esc = X.esc;
-  var st = { date: '', listedOnly: true };
+  var st = { date: '', listedOnly: true, run: 1 };
 
   function today() { return X.today(); }
   function isSingle(p) { return String((p && p.category) || '').trim() === '單條'; }
@@ -30,13 +33,55 @@
   function dayOf(date) { var o = X.get('giftConv'); return (o && !Array.isArray(o) && o[date]) || {}; }
   function codeCmp(a, b) { return String(a.code || '').localeCompare(String(b.code || ''), 'zh-TW', { numeric: true }); }
 
-  function setQty(date, pid, qty) {
-    var all = X.ensure('giftConv');
-    var day = all[date] || (all[date] = {});
-    if (qty == null) delete day[pid]; else day[pid] = qty;
-    if (!Object.keys(day).length) delete all[date];
-    X.save({ silent: true });
+  function isObj(x) { return x && typeof x === 'object' && !Array.isArray(x); }
+  function rd(n) { return Math.round(n * 100) / 100; }
+  // 一天底下的「需求」：第 1 次直接放在日期物件上（品項 id → 數量），_s＝現貨快照，_r＝第 2 次以後；以 _ 開頭的 key 不是品項
+  function qtyKeys(o) { return Object.keys(o || {}).filter(function (k) { return k.charAt(0) !== '_'; }); }
+  function runNums(date) {
+    var r = dayOf(date)._r;
+    return [1].concat(Object.keys(isObj(r) ? r : {}).map(Number).filter(function (n) { return n >= 2; }).sort(function (a, b) { return a - b; }));
   }
+  // 取某一次的 { q: 需求, s: 現貨快照 }；create＝沒有就建起來（可寫入）
+  function runOf(date, n, create) {
+    var day = create ? (X.ensure('giftConv')[date] || (X.ensure('giftConv')[date] = {})) : dayOf(date);
+    if (n === 1) {
+      if (create && !isObj(day._s)) day._s = {};
+      return { q: day, s: isObj(day._s) ? day._s : {} };
+    }
+    var r = isObj(day._r) ? day._r : (create ? (day._r = {}) : {}), o = r[String(n)];
+    if (!o && create) o = r[String(n)] = { q: {}, s: {} };
+    if (o && create) { if (!isObj(o.q)) o.q = {}; if (!isObj(o.s)) o.s = {}; }
+    return o ? { q: o.q || {}, s: o.s || {} } : { q: {}, s: {} };
+  }
+  function liveStock(p) { try { var v = window.CMSStock && CMSStock.giftStock(p.id); return v == null ? null : Math.max(0, rd(X.num(v))); } catch (e) { return null; } }
+  function prodOf(pid) { return X.products().filter(Boolean).filter(function (p) { return String(p.id) === String(pid); })[0] || null; }
+  // 寫入一個品項的需求（qty＝null 清掉）；stock：undefined＝不動、null＝清掉、數字＝現貨快照
+  function putQty(date, n, pid, qty, stock) {
+    var r = runOf(date, n, true);
+    if (qty == null) { delete r.q[pid]; delete r.s[pid]; return; }
+    r.q[pid] = qty;
+    if (stock === null) delete r.s[pid]; else if (stock !== undefined) r.s[pid] = stock;
+  }
+  // 整理：沒有任何內容的日子整個拿掉
+  function prune(date) {
+    var all = X.ensure('giftConv'), day = all[date];
+    if (!day) return;
+    if (isObj(day._s) && !Object.keys(day._s).length) delete day._s;
+    if (isObj(day._r) && !Object.keys(day._r).length) delete day._r;
+    if (!qtyKeys(day).length && !isObj(day._r)) delete all[date];
+  }
+  // 填需求：第一次填、而且是今天或以後的日子，就把當下的總表現貨記一份（之後要改可以直接改現貨格）
+  function applyQty(date, n, pid, raw, save) {
+    var p = prodOf(pid);
+    if (raw === '') putQty(date, n, pid, null);
+    else {
+      var q = Math.max(0, rd(Number(raw))) || 0, r = runOf(date, n, true), snap;
+      if (p && !isSingle(p) && r.s[pid] == null && date >= today()) { var lv = liveStock(p); if (lv != null) snap = lv; }
+      putQty(date, n, pid, q, snap);
+    }
+    if (save) { prune(date); X.save({ silent: true }); }
+  }
+  function setQty(date, n, pid, qty, stock) { putQty(date, n, pid, qty, stock); prune(date); X.save({ silent: true }); }
 
   // ---------- 盒子、袖套的使用 → 聯動到「進貨與使用」 ----------
   function linkOn() { var d = X.db(); return !(d && d.giftConvLinkOff === true); }
@@ -69,19 +114,32 @@
 
   // ---------- 換算 ----------
   function compute(date) {
-    var day = dayOf(date), prods = X.products().filter(Boolean), byId = {}, singleByName = {}, comps = {}, recs = {};
+    var prods = X.products().filter(Boolean), byId = {}, singleByName = {}, comps = {}, recs = {};
     prods.forEach(function (p) { byId[String(p.id)] = p; if (isSingle(p) && !singleByName[norm(p.name)]) singleByName[norm(p.name)] = p; });
     X.components().forEach(function (c) { if (c) (comps[String(c.productId)] = comps[String(c.productId)] || []).push({ sid: String(c.componentProductId), qty: X.num(c.qty) }); });
     X.recipes().forEach(function (r) { if (r) (recs[String(r.productId)] = recs[String(r.productId)] || []).push({ mid: String(r.materialId), qty: X.num(r.qty) }); });
     var sameOk = !window.CMSRules || CMSRules.get('singlesSameName');
-    var singles = {}, mats = {}, noComp = [], noRecipe = [], total = 0;
-    Object.keys(day).forEach(function (pid) {
-      var q = X.num(day[pid]), p = byId[pid];
-      if (!p || !(q > 0)) return;
-      total += q;
-      var s = singles[pid] || null;
+    var singles = {}, mats = {}, noComp = [], noRecipe = [], total = 0, byPid = {}, rows = [], runs = runNums(date);
+    // 每一次、每個品項：需求、現貨撿貨（需求和當時現貨取小）、需裝（需求－撿貨）
+    runs.forEach(function (n, idx) {
+      var r = runOf(date, n, false);
+      qtyKeys(r.q).forEach(function (pid) {
+        var q = X.num(r.q[pid]), p = byId[pid];
+        if (!p || !(q > 0)) return;
+        var stock = isSingle(p) ? 0 : Math.max(0, X.num(r.s[pid])), pick = Math.min(q, stock), pack = rd(q - pick);
+        if (!byPid[pid]) { byPid[pid] = { p: p, demand: 0, pick: 0, pack: 0, runs: [] }; rows.push(byPid[pid]); }
+        var row = byPid[pid]; row.demand += q; row.pick += pick; row.pack += pack; row.runs.push({ i: idx + 1, q: q, pick: pick, pack: pack });
+        total += q;
+      });
+    });
+    var packTotal = 0;
+    rows.forEach(function (row) {
+      row.demand = rd(row.demand); row.pick = rd(row.pick); row.pack = rd(row.pack);
+      var p = row.p, pid = String(p.id), q = row.pack;
+      if (!(q > 0)) return;
+      packTotal += q;
       if (isSingle(p)) {
-        s = singles[pid] = singles[pid] || { p: p, gift: 0, direct: 0 };
+        var s = singles[pid] = singles[pid] || { p: p, gift: 0, direct: 0 };
         s.direct += q;
       } else {
         var list = comps[pid];
@@ -90,43 +148,73 @@
         list.forEach(function (c) {
           var sp = byId[c.sid];
           if (!sp) return;
-          var row = singles[c.sid] = singles[c.sid] || { p: sp, gift: 0, direct: 0 };
-          row.gift += q * c.qty;
+          var srow = singles[c.sid] = singles[c.sid] || { p: sp, gift: 0, direct: 0 };
+          srow.gift += q * c.qty;
         });
       }
       var rl = recs[pid] || [];
       if (!rl.length && !isSingle(p)) noRecipe.push(p);
-      rl.forEach(function (r) { mats[r.mid] = (mats[r.mid] || 0) + q * r.qty; });
+      rl.forEach(function (r2) { mats[r2.mid] = (mats[r2.mid] || 0) + q * r2.qty; });
     });
+    rows.sort(function (a, b) { return ((isSingle(a.p) ? 1 : 0) - (isSingle(b.p) ? 1 : 0)) || codeCmp(a.p, b.p); });
     var srows = Object.keys(singles).map(function (k) { return singles[k]; }).sort(function (a, b) { return codeCmp(a.p, b.p); });
     var mrows = X.materials().filter(function (m) { return m && mats[String(m.id)] > 0; }).map(function (m) { return { m: m, qty: Math.round(mats[String(m.id)] * 100) / 100 }; });
-    return { day: day, singles: srows, mats: mrows, noComp: noComp, noRecipe: noRecipe, total: total };
+    return { rows: rows, byPid: byPid, picks: rows.filter(function (x) { return x.pick > 0; }), singles: srows, mats: mrows, noComp: noComp, noRecipe: noRecipe, total: total, packTotal: rd(packTotal), runs: runs.length };
   }
 
   // ---------- 畫面 ----------
   function inputRows() {
-    var day = dayOf(st.date), prods = X.products().filter(Boolean);
-    var list = prods.filter(function (p) { return !st.listedOnly || p.isListedCurrent === true || X.num(day[String(p.id)]) > 0; }).sort(function (a, b) {
+    var r = runOf(st.date, st.run, false), prods = X.products().filter(Boolean);
+    return prods.filter(function (p) { return !st.listedOnly || p.isListedCurrent === true || X.num(r.q[String(p.id)]) > 0; }).sort(function (a, b) {
       return ((isSingle(a) ? 1 : 0) - (isSingle(b) ? 1 : 0)) || codeCmp(a, b);
     });
-    return list;
   }
+  var TD = 'padding:4px 8px;border:1px solid var(--line,#e3e7ef)';
+  function stockCellHtml(p, r) {
+    if (isSingle(p)) return '';
+    var sv = r.s[String(p.id)];
+    if (sv != null) return '<input type="number" min="0" step="any" inputmode="numeric" data-stock="' + esc(p.id) + '" value="' + esc(sv) + '" aria-label="' + esc(label(p) + ' 現貨') + '" style="width:70px;text-align:right;border:0;background:transparent;font:inherit">';
+    var lv = st.date >= today() ? liveStock(p) : null;
+    return lv != null ? '<span class="small" style="color:var(--muted,#667)" title="目前總表現貨；填了需求就會記下這個數字">' + X.fmt(lv) + '</span>' : '<span class="small">—</span>';
+  }
+  function pickPack(r, pid) { var q = X.num(r.q[pid]), sv = Math.max(0, X.num(r.s[pid])), pk = Math.min(q, sv); return { q: q, pick: pk, pack: rd(q - pk) }; }
   function inputTable() {
-    var day = dayOf(st.date), list = inputRows();
+    var r = runOf(st.date, st.run, false), list = inputRows();
     if (!list.length) return X.ui.empty('沒有品項。到「禮盒資料」勾選「本期上架」，或取消上面的「只顯示本期上架」。');
     var body = list.map(function (p) {
-      var v = day[String(p.id)];
-      return '<tr><td style="padding:4px 8px;border:1px solid var(--line,#e3e7ef);white-space:nowrap">' + esc(p.code || '') + '</td>' +
-        '<td style="padding:4px 8px;border:1px solid var(--line,#e3e7ef)">' + esc(p.name || '') + (isSingle(p) ? ' <span class="small" style="color:var(--muted,#667)">單條</span>' : '') + '</td>' +
-        '<td style="padding:2px 4px;border:1px solid var(--line,#e3e7ef);background:#fffbe9"><input type="number" min="0" step="any" inputmode="numeric" data-qty="' + esc(p.id) + '" value="' + (v != null ? esc(v) : '') + '" aria-label="' + esc(label(p) + ' 數量') + '" style="width:92px;text-align:right;border:0;background:transparent;font:inherit"></td></tr>';
+      var pid = String(p.id), v = r.q[pid], pp = pickPack(r, pid), single = isSingle(p);
+      return '<tr><td style="' + TD + ';white-space:nowrap">' + esc(p.code || '') + '</td>' +
+        '<td style="' + TD + '">' + esc(p.name || '') + (single ? ' <span class="small" style="color:var(--muted,#667)">單條</span>' : '') + '</td>' +
+        '<td style="padding:2px 4px;border:1px solid var(--line,#e3e7ef);background:#fffbe9"><input type="number" min="0" step="any" inputmode="numeric" data-qty="' + esc(p.id) + '" value="' + (v != null ? esc(v) : '') + '" aria-label="' + esc(label(p) + ' 需求') + '" style="width:76px;text-align:right;border:0;background:transparent;font:inherit"></td>' +
+        '<td style="' + TD + ';text-align:right" data-stockcell="' + esc(p.id) + '">' + stockCellHtml(p, r) + '</td>' +
+        '<td style="' + TD + ';text-align:right" data-pick="' + esc(p.id) + '">' + (!single && pp.q > 0 && pp.pick > 0 ? X.fmt(pp.pick) : '—') + '</td>' +
+        '<td style="' + TD + ';text-align:right;font-weight:700" data-pack="' + esc(p.id) + '">' + (pp.q > 0 ? X.fmt(pp.pack) : '—') + '</td></tr>';
     }).join('');
-    return '<div class="tablewrap" style="max-height:70vh;overflow:auto"><table class="sheet-table" style="border-collapse:collapse;width:100%"><thead><tr><th>品號</th><th>品名</th><th>數量</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+    return '<div class="tablewrap" style="max-height:70vh;overflow:auto"><table class="sheet-table" style="border-collapse:collapse;width:100%"><thead><tr><th>品號</th><th>品名</th><th>需求</th><th title="填需求當下的總表現貨（可以直接改）">現貨</th><th title="需求和現貨取小：從現貨撿出來，不換算、不扣數量">撿貨</th><th title="需求－現貨（最少 0）：要裝的盒數，才換算單條與包材">需裝</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+  }
+  // 邊打邊算：只更新這一次每一列的撿貨、需裝
+  function paintRows(el) {
+    var r = runOf(st.date, st.run, false);
+    el.querySelectorAll('[data-pick]').forEach(function (c) { var pid = c.dataset.pick, pp = pickPack(r, pid), p = prodOf(pid); c.textContent = p && !isSingle(p) && pp.q > 0 && pp.pick > 0 ? X.fmt(pp.pick) : '—'; });
+    el.querySelectorAll('[data-pack]').forEach(function (c) { var pp = pickPack(r, c.dataset.pack); c.textContent = pp.q > 0 ? X.fmt(pp.pack) : '—'; });
   }
   function outHtml() {
     var r = compute(st.date), warn = '';
     if (r.noComp.length) warn += X.ui.banner('warn', '這些禮盒沒有設定<b>單條內容物</b>，換算不到單條：' + r.noComp.map(function (p) { return esc(p.name); }).join('、') + '。到「禮盒資料」補上。');
     if (r.noRecipe.length) warn += X.ui.banner('warn', '這些禮盒沒有設定<b>包材配方</b>，換算不到包材：' + r.noRecipe.map(function (p) { return esc(p.name); }).join('、') + '。到「禮盒資料」補上。');
-    if (!r.total) return warn + X.ui.card('換算結果', X.ui.empty('左邊填上 ' + md(st.date) + ' 要裝的盒數，這裡就會算出需要的單條與包材。') + (linkOn() ? '<p class="small" style="margin:8px 0 0">盒子、袖套的使用會直接記到「進貨與使用」的「使用」。</p>' : ''));
+    if (!r.total) return warn + X.ui.card('換算結果', X.ui.empty('左邊填上 ' + md(st.date) + ' 的需求盒數，這裡就會算出要撿的貨、需要的單條與包材。') + (linkOn() ? '<p class="small" style="margin:8px 0 0">盒子、袖套的使用會直接記到「進貨與使用」的「使用」。</p>' : ''));
+    var pickCard = '';
+    if (r.picks.length) {
+      var multi = r.runs > 1;
+      pickCard = X.ui.card('撿貨清單（現貨夠的部分，不扣單條與包材）', X.ui.table([
+        { label: '禮盒', render: function (x) { return '<b>' + esc(x.p.name || '') + '</b> <span class="small">' + esc(x.p.code || '') + '</span>'; } },
+        { label: '需求', num: true, render: function (x) { return X.fmt(x.demand); } },
+        { label: '現貨撿貨', num: true, render: function (x) { return '<b style="background:#cfe0f7;padding:1px 8px;border-radius:4px">' + X.fmt(x.pick) + '</b>'; } },
+        { label: '需裝（要換算）', num: true, render: function (x) { return x.pack > 0 ? X.fmt(x.pack) : '0'; } }
+      ].concat(multi ? [{ label: '各次', render: function (x) { return x.runs.map(function (u) { return '第 ' + u.i + ' 次：撿 ' + X.fmt(u.pick) + '／裝 ' + X.fmt(u.pack); }).join('<br>'); } }] : []), r.picks, { empty: '' }) +
+        '<p class="small" style="margin:6px 0 0">撿貨＝需求和當時現貨取小，只列在這裡；只有「需裝」才換算成單條、包材，也才記成使用。</p>');
+      if (!r.packTotal) pickCard = X.ui.banner('info', '這一天的需求現貨都夠，只要撿貨，不用裝盒，所以沒有單條與包材的需求。') + pickCard;
+    }
     var sTotals = r.singles.reduce(function (t, s) { return { gift: t.gift + s.gift, direct: t.direct + s.direct }; }, { gift: 0, direct: 0 });
     var sTable = r.singles.length ? X.ui.table([
       { label: '單條', render: function (s) { return '<b>' + esc(s.p.name || '') + '</b> <span class="small">' + esc(s.p.code || '') + '</span>'; } },
@@ -138,16 +226,21 @@
     var mTable = r.mats.length ? X.ui.table([
       { label: '包材', render: function (m) { return '<b>' + esc(m.m.name || X.materialLabel(m.m)) + '</b>' + (m.m.code ? ' <span class="small">' + esc(m.m.code) + '</span>' : ''); } },
       { label: '總數量', num: true, render: function (m) { return '<b style="background:#cfe6bf;padding:1px 8px;border-radius:4px">' + X.fmt(m.qty) + '</b> <span class="small">' + esc(m.m.unit || '') + '</span>'; } },
-      { label: '進貨與使用', render: function (m) { return !linkable(m.m) ? '<span class="small" title="內襯、隔板由折盒的連動規則登記使用，這裡不重複記">不同步</span>' : (!on ? X.ui.tag('同步已關', 'muted') : (future ? X.ui.tag('還沒到這天', 'warn') : X.ui.tag('已記成使用', 'ok'))); } }
+      { label: '進貨與使用', render: function (m) { return !linkable(m.m) ? '<span class="small" title="內襯、隔板由折盒的連動規則登記使用，這裡不重複記">不同步</span>' : (!on ? X.ui.tag('同步已關', 'muted') : (future ? X.ui.tag('還沒到這天', 'warn') : X.ui.tag('已記成使用', 'ok')));
+      } }
     ], r.mats, { empty: '' }) : X.ui.empty('沒有包材需求');
     var linkNote = '<label style="display:flex;gap:6px;align-items:center;margin:8px 0 0"><input type="checkbox" id="gcLink"' + (on ? ' checked' : '') + '> <span class="small"><b>盒子、袖套的使用直接記到「進貨與使用」的「使用」</b>' + (on ? (future ? '（這一天還沒到，到當天開啟這頁才會寫進去）' : '（' + md(st.date) + ' 目前 ' + linkedCount(st.date) + ' 筆自動連動的使用紀錄；改數量會跟著改）') : '（已關閉）') + '</span></label>';
-    return warn + X.ui.card('單條需求（需調整）', sTable) + X.ui.card('包材領取', mTable + linkNote);
+    var multiNote = r.runs > 1 ? X.ui.banner('info', md(st.date) + ' 共換算 ' + r.runs + ' 次，下面的單條、包材是<b>當天各次加總</b>。') : '';
+    return warn + multiNote + pickCard + X.ui.card('單條需求（需調整）', sTable) + X.ui.card('包材領取', mTable + linkNote);
   }
 
+  function cntOf(date, n) { var r = runOf(date, n, false); return qtyKeys(r.q).filter(function (k) { return X.num(r.q[k]) > 0; }).length; }
   function render(el) {
     if (!st.date) st.date = today();
     try { syncUse(st.date); } catch (e) { console.warn('禮盒換算：同步使用失敗', e); }
-    var cnt = Object.keys(dayOf(st.date)).filter(function (k) { return X.num(dayOf(st.date)[k]) > 0; }).length;
+    var nums = runNums(st.date);
+    if (nums.indexOf(st.run) < 0) st.run = 1;
+    var cnt = cntOf(st.date, st.run);
     var bar = '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px">' +
       '<button type="button" class="btn gray" data-act="gc-prev" style="min-height:34px">‹ 前一天</button>' +
       '<input type="date" id="gcDate" value="' + esc(st.date) + '" aria-label="日期" style="padding:6px;border:1px solid var(--line-strong,#cfd8c8);border-radius:8px;font:inherit;font-size:18px;font-weight:700">' +
@@ -156,21 +249,24 @@
       '<span class="small">已填 ' + cnt + ' 個品項</span>' +
       '<label style="display:inline-flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" id="gcListed"' + (st.listedOnly ? ' checked' : '') + '> <span class="small">只顯示本期上架</span></label>' +
       '<span style="flex:1"></span>' +
-      '<button type="button" class="btn primary" data-act="gc-pull" style="min-height:34px" title="從入口網站總表帶入這一天的數量：單條＝總需求，禮盒＝總需求－期初現貨">從總表帶入</button>' +
-      '<button type="button" class="btn gray" data-act="gc-copy" style="min-height:34px" title="把前一天填的數量帶到這一天（這一天要是空的才行）">複製前一天</button>' +
+      '<button type="button" class="btn primary" data-act="gc-pull" style="min-height:34px" title="從入口網站總表帶入這一天的需求量與期初現貨（填進目前這一次）">從總表帶入</button>' +
+      '<button type="button" class="btn gray" data-act="gc-copy" style="min-height:34px" title="把前一天第 1 次填的需求帶到這一天（這一天要是空的才行）">複製前一天</button>' +
       '<button type="button" class="btn gray" data-act="gc-clear" style="min-height:34px">清空這天</button>' +
       '<button type="button" class="btn gray" data-act="gc-export" style="min-height:34px">匯出 Excel</button></div>';
-    el.innerHTML = bar + '<div style="display:grid;grid-template-columns:minmax(260px,380px) minmax(0,1fr);gap:14px;align-items:start" class="gc-grid">' +
-      '<div>' + pullNoteHtml() + X.ui.card(md(st.date) + ' 要裝的數量', inputTable()) + '</div><div id="gcOut">' + outHtml() + '</div></div>' +
-      '<p class="small" style="margin:10px 0 0">在左邊填每天要裝的盒數（禮盒），單賣的單條也可以填。右邊自動換算：<b>單條需求</b>＝禮盒數 × 「禮盒資料」的單條內容物（加上直接填的單賣單條）；<b>包材領取</b>＝數量 × 「禮盒資料」的包材配方。換算用目前進行中檔期的配方。填完離開格子就會儲存，大家看到的一樣。</p>';
+    var tabs = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px"><b class="small">當天換算</b>' +
+      nums.map(function (n, i) { var c = cntOf(st.date, n); return '<button type="button" class="btn ' + (n === st.run ? 'primary' : 'gray') + '" data-act="gc-run" data-run="' + n + '" style="min-height:34px">第 ' + (i + 1) + ' 次' + (c ? '（' + c + '）' : '') + '</button>'; }).join('') +
+      '<button type="button" class="btn gray" data-act="gc-run-add" style="min-height:34px" title="同一天要再換算一次（例如下午又要裝一批）：新增一份數量表，單條、包材當天加總">＋ 新增一次</button>' +
+      (nums.length > 1 ? '<button type="button" class="btn gray" data-act="gc-run-del" style="min-height:34px">' + (st.run === 1 ? '清空這一次' : '刪除這一次') + '</button>' : '') + '</div>';
+    el.innerHTML = bar + tabs + '<div style="display:grid;grid-template-columns:minmax(300px,480px) minmax(0,1fr);gap:14px;align-items:start" class="gc-grid">' +
+      '<div>' + pullNoteHtml() + X.ui.card(md(st.date) + ' 第 ' + (nums.indexOf(st.run) + 1) + ' 次：填需求的盒數', inputTable()) + '</div><div id="gcOut">' + outHtml() + '</div></div>' +
+      '<p class="small" style="margin:10px 0 0">在左邊填每天的<b>需求盒數</b>（禮盒），單賣的單條也可以填。<b>現貨</b>是填需求當下入口網站總表的現貨（可以改）：<b>撿貨</b>＝需求和現貨取小，從現貨撿出來，不換算、不扣數量；<b>需裝</b>＝需求－現貨（最少 0），才換算：<b>單條需求</b>＝需裝盒數 × 「禮盒資料」的單條內容物（加上直接填的單賣單條）；<b>包材領取</b>＝需裝盒數 × 「禮盒資料」的包材配方。同一天要換算好幾次就按「＋ 新增一次」，單條、包材是各次加總。換算用目前進行中檔期的配方。填完離開格子就會儲存，大家看到的一樣。</p>';
     var g = el.querySelector('.gc-grid');
     if (g && window.matchMedia && window.matchMedia('(max-width: 760px)').matches) g.style.gridTemplateColumns = '1fr';
   }
 
   function refreshOut(el) {
     var o = el.querySelector('#gcOut'); if (o) o.innerHTML = outHtml();
-    var n = Object.keys(dayOf(st.date)).filter(function (k) { return X.num(dayOf(st.date)[k]) > 0; }).length;
-    var sp = el.querySelector('.small'); if (sp && /^已填/.test(sp.textContent)) sp.textContent = '已填 ' + n + ' 個品項';
+    var sp = el.querySelector('.small'); if (sp && /^已填/.test(sp.textContent)) sp.textContent = '已填 ' + cntOf(st.date, st.run) + ' 個品項';
   }
 
   // ---------- 從總表帶入 ----------
@@ -188,19 +284,20 @@
       j.rows.forEach(function (r) {
         var p = byCode[String(r.c || '').trim()], dem = X.num(r.d), open = X.num(r.o);
         if (!p) { if (dem > 0) unmatched.push(r.c + (r.n ? ' ' + r.n : '') + '（' + X.fmt(dem) + '）'); return; }
-        var q = Math.round((isSingle(p) ? dem : Math.max(0, dem - open)) * 100) / 100;
-        if (q > 0) { fill[String(p.id)] = q; if (isSingle(p)) nS++; else nG++; }
+        var q = rd(dem);
+        if (q > 0) { fill[String(p.id)] = { q: q, s: isSingle(p) ? null : Math.max(0, rd(open)) }; if (isSingle(p)) nS++; else nG++; }
       });
-      var cur = dayOf(date), diff = Object.keys(fill).filter(function (id) { return cur[id] != null && X.num(cur[id]) > 0 && X.num(cur[id]) !== fill[id]; });
+      var cur = runOf(date, st.run, false).q, diff = Object.keys(fill).filter(function (id) { return cur[id] != null && X.num(cur[id]) > 0 && X.num(cur[id]) !== fill[id].q; });
       var replace = true;
       if (diff.length) replace = confirm(diff.length + ' 個品項已經填了和總表不一樣的數量。\n\n按「確定」：用總表的數字取代。\n按「取消」：這些保留你填的，只補還沒填的。');
       var n = 0;
       Object.keys(fill).forEach(function (id) {
         var has = cur[id] != null && X.num(cur[id]) > 0;
         if (has && !replace) return;
-        setQty(date, id, fill[id]); n++;
+        putQty(date, st.run, id, fill[id].q, fill[id].s == null ? null : fill[id].s); n++;
       });
-      pullNote = { date: date, tone: n ? 'ok' : 'info', text: '已從總表帶入 <b>' + n + '</b> 個品項（單條 ' + nS + '、禮盒 ' + nG + '）' + (j.status === 'open' ? '；<b>這一天總表還沒鎖帳，是即時數字，會變</b>' : '') + '。單條＝總需求量，禮盒＝總需求量－期初現貨。' +
+      prune(date); X.save({ silent: true });
+      pullNote = { date: date, tone: n ? 'ok' : 'info', text: '已從總表帶入 <b>' + n + '</b> 個品項（單條 ' + nS + '、禮盒 ' + nG + '）' + (j.status === 'open' ? '；<b>這一天總表還沒鎖帳，是即時數字，會變</b>' : '') + '。單條＝總需求量；禮盒＝需求量，現貨＝期初現貨（需求比現貨小的，只撿貨、不換算）。' +
         (unmatched.length ? '<br>總表有需求、但 App 的「禮盒資料／單條資料」找不到<b>同品號</b>的（沒帶入）：' + esc(unmatched.slice(0, 12).join('、')) + (unmatched.length > 12 ? ' 等 ' + unmatched.length + ' 個' : '') : '') };
       render(el); bind(el);
     }).catch(function (e) { X.toast('從總表帶入失敗：' + (e && e.message ? e.message : e)); });
@@ -209,15 +306,15 @@
   // ---------- Excel（版面同你原本的 Excel：左邊品號／品名／數量，右邊「需調整」單條表與「包材領取」）----------
   function exportXlsx() {
     if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
-    var r = compute(st.date), day = dayOf(st.date), prods = X.products().filter(Boolean);
+    var r = compute(st.date), prods = X.products().filter(Boolean), bp = r.byPid;
     var grid = [], put = function (ri, ci, v) { (grid[ri] = grid[ri] || [])[ci] = v; };
     var C_HDR = { bold: true, align: 'center', border: true }, C_BOX = { border: true }, C_NUM = { border: true, align: 'right' };
     // 標題（日期）與左邊：所有品項依品號排（禮盒、單條混在一起），數量欄填的盒數
     put(0, 0, { v: md(st.date), st: { bold: true, size: 26, align: 'center' } });
     put(1, 0, { v: '品號', st: { bold: true, align: 'center' } }); put(1, 1, { v: '品名', st: { bold: true, align: 'center' } }); put(1, 2, { v: '數量', st: { bold: true, align: 'center' } });
-    var left = prods.filter(function (p) { return !st.listedOnly || p.isListedCurrent === true || X.num(day[String(p.id)]) > 0; }).sort(codeCmp);
+    var left = prods.filter(function (p) { return !st.listedOnly || p.isListedCurrent === true || bp[String(p.id)]; }).sort(codeCmp);
     left.forEach(function (p, i) {
-      var q = X.num(day[String(p.id)]);
+      var q = bp[String(p.id)] ? bp[String(p.id)].pack : 0; // 數量＝需裝（現貨撿貨的部分另列在右下「撿貨」）
       put(2 + i, 0, p.code || ''); put(2 + i, 1, p.name || '');
       if (q > 0) put(2 + i, 2, { v: q, st: { align: 'right' } });
     });
@@ -242,12 +339,18 @@
     put(row, 4, { v: '包材領取', st: { bold: true, align: 'center', border: true, fill: 'A9D08E' } }); put(row, 5, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } });
     row++;
     var need = {}; r.mats.forEach(function (m) { need[String(m.m.id)] = m.qty; });
-    var used = {}; X.recipes().forEach(function (rc) { var p = rc && prods.find(function (x) { return String(x.id) === String(rc.productId); }); if (p && (p.isListedCurrent === true || X.num(day[String(p.id)]) > 0)) used[String(rc.materialId)] = true; });
+    var used = {}; X.recipes().forEach(function (rc) { var p = rc && prods.find(function (x) { return String(x.id) === String(rc.productId); }); if (p && (p.isListedCurrent === true || bp[String(p.id)])) used[String(rc.materialId)] = true; });
     X.materials().filter(function (m) { return m && (need[String(m.id)] > 0 || used[String(m.id)]); }).forEach(function (m) {
       put(row, 4, { v: m.name || X.materialLabel(m), st: C_BOX });
       put(row, 5, need[String(m.id)] > 0 ? { v: need[String(m.id)], st: { border: true, align: 'right', fill: 'F8CBAD' } } : { v: '', st: { border: true, fill: 'F8CBAD' } });
       row++;
     });
+    if (r.picks.length) {
+      row++;
+      put(row, 4, { v: '撿貨（現貨）', st: { bold: true, align: 'center', border: true, fill: '9DC3E6' } }); put(row, 5, { v: '數量', st: { bold: true, align: 'center', border: true, fill: '9DC3E6' } });
+      row++;
+      r.picks.forEach(function (x) { put(row, 4, { v: x.p.name || '', st: C_BOX }); put(row, 5, { v: x.pick, st: { border: true, align: 'right', fill: 'DDEBF7' } }); row++; });
+    }
     var nRows = Math.max(grid.length, row), rows = [];
     for (var i = 0; i < nRows; i++) { var rw = grid[i] || [], out = []; for (var j = 0; j < 8; j++) out.push(rw[j] == null ? '' : rw[j]); rows.push(out); }
     var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1'], rowHeights: { 0: 42 }, page: { orient: 'portrait', fit: true, center: true, margin: 0.4, footer: true, titles: '$1:$2' } }]), a = document.createElement('a');
@@ -260,7 +363,7 @@
     el.onchange = function (e) {
       var t = e.target;
       if (!t) return;
-      if (t.id === 'gcDate') { if (/^\d{4}-\d{2}-\d{2}$/.test(t.value)) { st.date = t.value; render(el); bind(el); } return; }
+      if (t.id === 'gcDate') { if (/^\d{4}-\d{2}-\d{2}$/.test(t.value)) { st.date = t.value; st.run = 1; render(el); bind(el); } return; }
       if (t.id === 'gcLink') {
         var d0 = X.db();
         if (!t.checked) {
@@ -277,50 +380,73 @@
         render(el); bind(el); return;
       }
       if (t.id === 'gcListed') { st.listedOnly = !!t.checked; render(el); bind(el); return; }
-      if (t.dataset && t.dataset.qty != null) {
-        var raw = String(t.value || '').trim();
-        if (raw === '') setQty(st.date, t.dataset.qty, null);
-        else setQty(st.date, t.dataset.qty, Math.max(0, Math.round(Number(raw) * 100) / 100) || 0);
-        try { if (syncUse(st.date) && st.date < today()) X.toast('已同步更新 ' + md(st.date) + ' 的使用紀錄'); } catch (e) { console.warn(e); }
+      if (t.dataset && (t.dataset.qty != null || t.dataset.stock != null)) {
+        if (t.dataset.qty != null) applyQty(st.date, st.run, t.dataset.qty, String(t.value || '').trim(), true);
+        else {
+          var rawS = String(t.value || '').trim(), rr = runOf(st.date, st.run, true);
+          if (rawS === '') delete rr.s[t.dataset.stock]; else rr.s[t.dataset.stock] = Math.max(0, rd(Number(rawS))) || 0;
+          prune(st.date); X.save({ silent: true });
+        }
+        var pid = t.dataset.qty != null ? t.dataset.qty : t.dataset.stock, cell = el.querySelector('[data-stockcell="' + pid + '"]'), pr = prodOf(pid);
+        if (cell && pr && t.dataset.stock == null) cell.innerHTML = stockCellHtml(pr, runOf(st.date, st.run, false)); // 第一次填需求：現貨格變成可改的快照
+        paintRows(el);
+        try { if (syncUse(st.date) && st.date < today()) X.toast('已同步更新 ' + md(st.date) + ' 的使用紀錄'); } catch (e2) { console.warn(e2); }
         refreshOut(el);
       }
     };
     el.oninput = function (e) {
       var t = e.target;
-      if (t && t.dataset && t.dataset.qty != null) { // 邊打邊算（存檔等離開格子）
-        var day = dayOf(st.date), raw = String(t.value || '').trim(), keep = day[t.dataset.qty];
-        var all = X.ensure('giftConv'), dd = all[st.date] || (all[st.date] = {});
-        if (raw === '') delete dd[t.dataset.qty]; else dd[t.dataset.qty] = Math.max(0, Number(raw) || 0);
-        if (!Object.keys(dd).length) delete all[st.date];
-        refreshOut(el);
+      if (!t || !t.dataset) return;
+      if (t.dataset.qty != null) { // 邊打邊算（存檔等離開格子）
+        applyQty(st.date, st.run, t.dataset.qty, String(t.value || '').trim(), false);
+        paintRows(el); refreshOut(el);
+      } else if (t.dataset.stock != null) {
+        var rawS = String(t.value || '').trim(), rr = runOf(st.date, st.run, true);
+        if (rawS === '') delete rr.s[t.dataset.stock]; else rr.s[t.dataset.stock] = Math.max(0, Number(rawS) || 0);
+        paintRows(el); refreshOut(el);
       }
     };
     el.onclick = function (e) {
       var b = e.target && e.target.closest && e.target.closest('[data-act]');
       if (!b) return;
       var a = b.dataset.act;
-      if (a === 'gc-prev') { st.date = shift(st.date, -1); render(el); bind(el); }
-      else if (a === 'gc-next') { st.date = shift(st.date, 1); render(el); bind(el); }
-      else if (a === 'gc-today') { st.date = today(); render(el); bind(el); }
+      if (a === 'gc-prev') { st.date = shift(st.date, -1); st.run = 1; render(el); bind(el); }
+      else if (a === 'gc-next') { st.date = shift(st.date, 1); st.run = 1; render(el); bind(el); }
+      else if (a === 'gc-today') { st.date = today(); st.run = 1; render(el); bind(el); }
       else if (a === 'gc-export') exportXlsx();
       else if (a === 'gc-pull') pullFromLedger(el);
+      else if (a === 'gc-run') { st.run = Number(b.dataset.run) || 1; render(el); bind(el); }
+      else if (a === 'gc-run-add') {
+        var nn = runNums(st.date), k = nn[nn.length - 1] + 1;
+        runOf(st.date, k, true); X.save({ silent: true }); st.run = k; render(el); bind(el);
+      }
+      else if (a === 'gc-run-del') {
+        var isFirst = st.run === 1, dayO = X.ensure('giftConv')[st.date];
+        if (!dayO) return;
+        if (!confirm(isFirst ? '清空第 1 次填的所有數量？' : '刪除這一次填的所有數量？')) return;
+        if (isFirst) { qtyKeys(dayO).forEach(function (k) { delete dayO[k]; }); delete dayO._s; }
+        else if (isObj(dayO._r)) delete dayO._r[String(st.run)];
+        prune(st.date); X.save({ silent: true }); st.run = 1; render(el); bind(el);
+      }
       else if (a === 'gc-clear') {
         if (!Object.keys(dayOf(st.date)).length) return;
-        if (!confirm('清空 ' + md(st.date) + ' 填的所有數量？')) return;
-        var all = X.ensure('giftConv'); delete all[st.date]; X.save({ silent: true }); render(el); bind(el); // render 會順便清掉這天的自動使用紀錄
+        if (!confirm('清空 ' + md(st.date) + ' 填的所有數量' + (runNums(st.date).length > 1 ? '（全部 ' + runNums(st.date).length + ' 次）' : '') + '？')) return;
+        var all = X.ensure('giftConv'); delete all[st.date]; X.save({ silent: true }); st.run = 1; render(el); bind(el); // render 會順便清掉這天的自動使用紀錄
       }
       else if (a === 'gc-copy') {
-        var prev = shift(st.date, -1), src = dayOf(prev);
-        if (!Object.keys(src).length) { X.toast(md(prev) + ' 沒有填資料可以複製'); return; }
-        if (Object.keys(dayOf(st.date)).length && !confirm(md(st.date) + ' 已經有填資料，要用 ' + md(prev) + ' 的數量取代嗎？')) return;
-        var all2 = X.ensure('giftConv'); all2[st.date] = JSON.parse(JSON.stringify(src)); X.save({ silent: true }); render(el); bind(el);
+        var prev = shift(st.date, -1), src = runOf(prev, 1, false);
+        if (!qtyKeys(src.q).length) { X.toast(md(prev) + ' 沒有填資料可以複製'); return; }
+        if (Object.keys(dayOf(st.date)).length && !confirm(md(st.date) + ' 已經有填資料，要用 ' + md(prev) + ' 第 1 次的需求取代嗎？（其他次會清掉）')) return;
+        delete X.ensure('giftConv')[st.date];
+        qtyKeys(src.q).forEach(function (pid) { if (X.num(src.q[pid]) > 0) applyQty(st.date, 1, pid, String(src.q[pid]), false); });
+        prune(st.date); X.save({ silent: true }); st.run = 1; render(el); bind(el);
       }
     };
   }
 
   X.registerPage({
     id: 'xGiftConv', group: 'plan', order: 25, stage: 'ready',
-    title: '禮盒換算', sub: '每天填要裝的盒數，自動換算需要的單條與包材',
+    title: '禮盒換算', sub: '每天填需求盒數：現貨夠的撿貨、不夠的才換算需要的單條與包材（一天可換算多次）',
     icon: '<rect x="3" y="8" width="18" height="12" rx="1.5"/><path d="M3 12h18M12 8v12"/><path d="M12 8c-1.5-3-5-3-5-1s3 1 5 1c2 0 5 1 5-1s-3.500-2-5 1z"/>',
     render: function (el) { render(el); bind(el); },
     _fn: { compute: compute }

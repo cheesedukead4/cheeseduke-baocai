@@ -104,7 +104,7 @@
       o.foldToday = fo.reduce(function (t, r) { return t + num(r.qty); }, 0); o.foldTimed = fo.filter(function (r) { return num(r.workMin) > 0; }).length;
       o.useToday = mv.filter(function (r) { return r.type === 'use'; }).length; o.useLinked = mv.filter(function (r) { return r.gcDate === o.today; }).length;
     } catch (e) {}
-    try { var gc = db.giftConv && db.giftConv[o.today]; o.gcToday = gc ? Object.keys(gc).reduce(function (t, k) { return t + num(gc[k]); }, 0) : 0; } catch (e) {}
+    try { var gcp = X.pages && X.pages.xGiftConv; o.gcToday = gcp && gcp._fn && gcp._fn.compute ? gcp._fn.compute(o.today).total : 0; } catch (e) {}
     try { var pc = X.pages && X.pages.xPackCal; o.cal = pc && pc._fn && pc._fn.summary ? pc._fn.summary() : null; } catch (e) { o.cal = null; }
     return o;
   }
