@@ -350,23 +350,27 @@
     });
     // 同一張工作表，上面是需裝盒（單條、包材），下面是叫揀貨（現貨撿貨清單，不換算）
     var top = Math.max(grid.length, row) + 1, multi = r.runs > 1, PH = { bold: true, align: 'center', border: true, fill: '9DC3E6' };
-    put(top, 0, { v: md(st.date) + tag + ' 叫揀貨', st: { bold: true, size: 26, align: 'center' } });
-    put(top + 1, 0, { v: '品號', st: PH }); put(top + 1, 1, { v: '品名', st: PH });
-    put(top + 1, 2, { v: '撿貨數量', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } });
-    if (multi) put(top + 1, 4, { v: '各次', st: PH });
-    put(top + 1, 5, { v: '需求', st: PH }); put(top + 1, 6, { v: '需裝', st: PH });
-    var pr = top + 2;
-    r.picks.forEach(function (x) {
-      put(pr, 0, { v: x.p.code || '', st: C_BOX }); put(pr, 1, { v: x.p.name || '', st: C_BOX });
-      put(pr, 2, { v: x.pick, st: { border: true, align: 'right', bold: true, fill: 'FFF2CC' } });
-      if (multi) put(pr, 4, { v: x.runs.map(function (u) { return '第' + u.i + '次 撿' + u.pick + '／裝' + u.pack; }).join('、'), st: C_BOX });
-      put(pr, 5, { v: x.demand, st: C_NUM }); put(pr, 6, { v: x.pack, st: C_NUM });
-      pr++;
-    });
-    if (r.picks.length) { put(pr, 1, { v: '合計', st: { bold: true, align: 'right' } }); put(pr, 2, { v: r.picks.reduce(function (t, x) { return t + x.pick; }, 0), f: 'SUM(C' + (top + 3) + ':C' + pr + ')', st: { border: true, align: 'right', bold: true, fill: 'FFE699' } }); pr++; }
-    else { put(pr, 0, { v: '這一天沒有要撿的貨（需求都要裝，或沒有現貨）', st: { color: '7F7F7F' } }); pr++; }
+    // 只有當天第一次才有叫揀貨（第 2 次起不管現貨，不撿貨），之後的匯出只有需裝盒
+    var hasPick = nums.indexOf(st.run) <= 0, pr = top - 1, heights = { 0: 42 };
+    if (hasPick) {
+      put(top, 0, { v: md(st.date) + tag + ' 叫揀貨', st: { bold: true, size: 26, align: 'center' } });
+      put(top + 1, 0, { v: '品號', st: PH }); put(top + 1, 1, { v: '品名', st: PH });
+      put(top + 1, 2, { v: '撿貨數量', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } });
+      if (multi) put(top + 1, 4, { v: '各次', st: PH });
+      put(top + 1, 5, { v: '需求', st: PH }); put(top + 1, 6, { v: '需裝', st: PH });
+      pr = top + 2;
+      r.picks.forEach(function (x) {
+        put(pr, 0, { v: x.p.code || '', st: C_BOX }); put(pr, 1, { v: x.p.name || '', st: C_BOX });
+        put(pr, 2, { v: x.pick, st: { border: true, align: 'right', bold: true, fill: 'FFF2CC' } });
+        if (multi) put(pr, 4, { v: x.runs.map(function (u) { return '第' + u.i + '次 撿' + u.pick + '／裝' + u.pack; }).join('、'), st: C_BOX });
+        put(pr, 5, { v: x.demand, st: C_NUM }); put(pr, 6, { v: x.pack, st: C_NUM });
+        pr++;
+      });
+      if (r.picks.length) { put(pr, 1, { v: '合計', st: { bold: true, align: 'right' } }); put(pr, 2, { v: r.picks.reduce(function (t, x) { return t + x.pick; }, 0), f: 'SUM(C' + (top + 3) + ':C' + pr + ')', st: { border: true, align: 'right', bold: true, fill: 'FFE699' } }); pr++; }
+      else { put(pr, 0, { v: '這一天沒有要撿的貨（需求都要裝，或沒有現貨）', st: { color: '7F7F7F' } }); pr++; }
+    }
     // 當天有好幾次換算時，各次加總另外寫在最下面（單條、包材的當天總數量）
-    var heights = { 0: 42 }; heights[top] = 42;
+    if (hasPick) heights[top] = 42;
     var extraMerge = [], tot = null;
     if (nums.length > 1) {
       tot = compute(st.date); pr++;
@@ -383,7 +387,7 @@
     var nRows = Math.max(grid.length, pr), rows = [];
     for (var i = 0; i < nRows; i++) { var rw = grid[i] || [], out = []; for (var j = 0; j < 8; j++) out.push(rw[j] == null ? '' : rw[j]); rows.push(out); }
     // A4 直式，寬、高都縮到剛好一頁
-    var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1', 'A' + (top + 1) + ':C' + (top + 1)].concat(extraMerge), rowHeights: heights, page: { orient: 'portrait', fit: true, fitH: true, center: true, vcenter: false, margin: 0.4, footer: true } }]), a = document.createElement('a');
+    var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1'].concat(hasPick ? ['A' + (top + 1) + ':C' + (top + 1)] : []).concat(extraMerge), rowHeights: heights, page: { orient: 'portrait', fit: true, fitH: true, center: true, vcenter: false, margin: 0.4, footer: true } }]), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = '禮盒換算_' + st.date + (nums.length > 1 ? '_第' + (nums.indexOf(st.run) + 1) + '次' : '') + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
