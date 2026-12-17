@@ -543,12 +543,12 @@
     });
     o += '</sheetData>';
     if (sh.merges && sh.merges.length) o += '<mergeCells count="' + sh.merges.length + '">' + sh.merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>';
-    // 列印設定 page：{ orient: 'portrait'|'landscape'（預設直式）, fit: 寬度縮到一頁（高度自動分頁）, center: 水平置中, margin: 邊界（英吋）, footer: true＝頁尾「第 x／y 頁」}；紙張一律 A4
+    // 列印設定 page：{ orient: 'portrait'|'landscape'（預設直式）, fit: 寬度縮到一頁（高度預設自動分頁；fitH: true＝高度也縮到一頁）, center: 水平置中, margin: 邊界（英吋）, footer: true＝頁尾「第 x／y 頁」}；紙張一律 A4
     if (sh.page) {
       var pg = sh.page, mg = pg.margin != null ? pg.margin : 0.4;
       if (pg.center) o += '<printOptions horizontalCentered="1"/>';
       o += '<pageMargins left="' + mg + '" right="' + mg + '" top="' + (Math.round((mg + 0.2) * 100) / 100) + '" bottom="' + (Math.round((mg + 0.3) * 100) / 100) + '" header="0.3" footer="0.3"/>';
-      o += '<pageSetup paperSize="9" orientation="' + (pg.orient === 'landscape' ? 'landscape' : 'portrait') + '"' + (pg.fit ? ' fitToWidth="1" fitToHeight="0"' : '') + '/>';
+      o += '<pageSetup paperSize="9" orientation="' + (pg.orient === 'landscape' ? 'landscape' : 'portrait') + '"' + (pg.fit ? ' fitToWidth="1" fitToHeight="' + (pg.fitH ? 1 : 0) + '"' : '') + '/>';
       if (pg.footer) o += '<headerFooter><oddFooter>&amp;C第 &amp;P ／ &amp;N 頁</oddFooter></headerFooter>';
     }
     return o + '</worksheet>';
