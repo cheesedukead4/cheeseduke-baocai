@@ -76,7 +76,7 @@
     if (raw === '') putQty(date, n, pid, null);
     else {
       var q = Math.max(0, rd(Number(raw))) || 0, r = runOf(date, n, true), snap;
-      if (p && !isSingle(p) && r.s[pid] == null && date >= today()) { var lv = liveStock(p); if (lv != null) snap = lv; }
+      if (p && !isSingle(p) && n === 1 && r.s[pid] == null && date >= today()) { var lv = liveStock(p); if (lv != null) snap = lv; }
       putQty(date, n, pid, q, snap);
     }
     if (save) { prune(date); X.save({ silent: true }); }
@@ -126,7 +126,7 @@
       qtyKeys(r.q).forEach(function (pid) {
         var q = X.num(r.q[pid]), p = byId[pid];
         if (!p || !(q > 0)) return;
-        var stock = isSingle(p) ? 0 : Math.max(0, X.num(r.s[pid])), pick = Math.min(q, stock), pack = rd(q - pick);
+        var stock = isSingle(p) || n !== 1 ? 0 : Math.max(0, X.num(r.s[pid])), pick = Math.min(q, stock), pack = rd(q - pick); // 第 2 次以後不看現貨：需求全部要裝
         if (!byPid[pid]) { byPid[pid] = { p: p, demand: 0, pick: 0, pack: 0, runs: [] }; rows.push(byPid[pid]); }
         var row = byPid[pid]; row.demand += q; row.pick += pick; row.pack += pack; row.runs.push({ i: idx + 1, q: q, pick: pick, pack: pack });
         total += q;
@@ -172,12 +172,13 @@
   var TD = 'padding:4px 8px;border:1px solid var(--line,#e3e7ef)';
   function stockCellHtml(p, r) {
     if (isSingle(p)) return '';
+    if (st.run !== 1) return '<span class="small" title="第 2 次以後不看現貨，需求全部要裝">不看</span>';
     var sv = r.s[String(p.id)];
     if (sv != null) return '<input type="number" min="0" step="any" inputmode="numeric" data-stock="' + esc(p.id) + '" value="' + esc(sv) + '" aria-label="' + esc(label(p) + ' 現貨') + '" style="width:70px;text-align:right;border:0;background:transparent;font:inherit">';
     var lv = st.date >= today() ? liveStock(p) : null;
     return lv != null ? '<span class="small" style="color:var(--muted,#667)" title="目前總表現貨；填了需求就會記下這個數字">' + X.fmt(lv) + '</span>' : '<span class="small">—</span>';
   }
-  function pickPack(r, pid) { var q = X.num(r.q[pid]), sv = Math.max(0, X.num(r.s[pid])), pk = Math.min(q, sv); return { q: q, pick: pk, pack: rd(q - pk) }; }
+  function pickPack(r, pid) { var q = X.num(r.q[pid]), sv = st.run !== 1 ? 0 : Math.max(0, X.num(r.s[pid])), pk = Math.min(q, sv); return { q: q, pick: pk, pack: rd(q - pk) }; }
   function inputTable() {
     var r = runOf(st.date, st.run, false), list = inputRows();
     if (!list.length) return X.ui.empty('沒有品項。到「禮盒資料」勾選「本期上架」，或取消上面的「只顯示本期上架」。');
@@ -258,8 +259,8 @@
       '<button type="button" class="btn gray" data-act="gc-run-add" style="min-height:34px" title="同一天要再換算一次（例如下午又要裝一批）：新增一份數量表，單條、包材當天加總">＋ 新增一次</button>' +
       (nums.length > 1 ? '<button type="button" class="btn gray" data-act="gc-run-del" style="min-height:34px">' + (st.run === 1 ? '清空這一次' : '刪除這一次') + '</button>' : '') + '</div>';
     el.innerHTML = bar + tabs + '<div style="display:grid;grid-template-columns:minmax(300px,480px) minmax(0,1fr);gap:14px;align-items:start" class="gc-grid">' +
-      '<div>' + pullNoteHtml() + X.ui.card(md(st.date) + ' 第 ' + (nums.indexOf(st.run) + 1) + ' 次：填需求的盒數', inputTable()) + '</div><div id="gcOut">' + outHtml() + '</div></div>' +
-      '<p class="small" style="margin:10px 0 0">在左邊填每天的<b>需求盒數</b>（禮盒），單賣的單條也可以填。<b>現貨</b>是填需求當下入口網站總表的現貨（可以改）：<b>撿貨</b>＝需求和現貨取小，從現貨撿出來，不換算、不扣數量；<b>需裝</b>＝需求－現貨（最少 0），才換算：<b>單條需求</b>＝需裝盒數 × 「禮盒資料」的單條內容物（加上直接填的單賣單條）；<b>包材領取</b>＝需裝盒數 × 「禮盒資料」的包材配方。同一天要換算好幾次就按「＋ 新增一次」，單條、包材是各次加總。換算用目前進行中檔期的配方。填完離開格子就會儲存，大家看到的一樣。</p>';
+      '<div>' + pullNoteHtml() + X.ui.card(md(st.date) + ' 第 ' + (nums.indexOf(st.run) + 1) + ' 次：填需求的盒數', (st.run !== 1 ? '<p class="small" style="margin:0 0 8px">第 2 次以後<b>不看現貨</b>：需求全部要裝，不算撿貨。</p>' : '') + inputTable()) + '</div><div id="gcOut">' + outHtml() + '</div></div>' +
+      '<p class="small" style="margin:10px 0 0">在左邊填每天的<b>需求盒數</b>（禮盒），單賣的單條也可以填。<b>現貨</b>是第 1 次填需求當下入口網站總表的現貨（可以改；第 2 次以後不看現貨，需求全部要裝）：<b>撿貨</b>＝需求和現貨取小，從現貨撿出來，不換算、不扣數量；<b>需裝</b>＝需求－現貨（最少 0），才換算：<b>單條需求</b>＝需裝盒數 × 「禮盒資料」的單條內容物（加上直接填的單賣單條）；<b>包材領取</b>＝需裝盒數 × 「禮盒資料」的包材配方。同一天要換算好幾次就按「＋ 新增一次」，單條、包材是各次加總。換算用目前進行中檔期的配方。填完離開格子就會儲存，大家看到的一樣。</p>';
     var g = el.querySelector('.gc-grid');
     if (g && window.matchMedia && window.matchMedia('(max-width: 760px)').matches) g.style.gridTemplateColumns = '1fr';
   }
@@ -294,7 +295,7 @@
       Object.keys(fill).forEach(function (id) {
         var has = cur[id] != null && X.num(cur[id]) > 0;
         if (has && !replace) return;
-        putQty(date, st.run, id, fill[id].q, fill[id].s == null ? null : fill[id].s); n++;
+        putQty(date, st.run, id, fill[id].q, st.run !== 1 || fill[id].s == null ? null : fill[id].s); n++;
       });
       prune(date); X.save({ silent: true });
       pullNote = { date: date, tone: n ? 'ok' : 'info', text: '已從總表帶入 <b>' + n + '</b> 個品項（單條 ' + nS + '、禮盒 ' + nG + '）' + (j.status === 'open' ? '；<b>這一天總表還沒鎖帳，是即時數字，會變</b>' : '') + '。單條＝總需求量；禮盒＝需求量，現貨＝期初現貨（需求比現貨小的，只撿貨、不換算）。' +
