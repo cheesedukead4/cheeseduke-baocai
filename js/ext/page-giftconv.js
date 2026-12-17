@@ -254,7 +254,8 @@
       '<button type="button" class="btn primary" data-act="gc-pull" style="min-height:34px" title="從入口網站總表帶入這一天的需求量與期初現貨（填進目前這一次）">從總表帶入</button>' +
       '<button type="button" class="btn gray" data-act="gc-copy" style="min-height:34px" title="把前一天第 1 次填的需求帶到這一天（這一天要是空的才行）">複製前一天</button>' +
       '<button type="button" class="btn gray" data-act="gc-clear" style="min-height:34px">清空這天</button>' +
-      '<button type="button" class="btn gray" data-act="gc-export" style="min-height:34px">匯出 Excel</button></div>';
+      '<button type="button" class="btn gray" data-act="gc-export" style="min-height:34px">匯出 Excel</button>' +
+      (runNums(st.date).length > 1 ? '<button type="button" class="btn gray" data-act="gc-export-sum" style="min-height:34px" title="各次的單條、包材加起來，另外一個檔案（不放在每一次的匯出裡）">匯出當天加總</button>' : '') + '</div>';
     var tabs = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px"><b class="small">當天換算</b>' +
       nums.map(function (n, i) { var c = cntOf(st.date, n); return '<button type="button" class="btn ' + (n === st.run ? 'primary' : 'gray') + '" data-act="gc-run" data-run="' + n + '" style="min-height:34px">第 ' + (i + 1) + ' 次' + (c ? '（' + c + '）' : '') + '</button>'; }).join('') +
       '<button type="button" class="btn gray" data-act="gc-run-add" style="min-height:34px" title="同一天要再換算一次（例如下午又要裝一批）：新增一份數量表，單條、包材當天加總">＋ 新增一次</button>' +
@@ -369,26 +370,34 @@
       if (r.picks.length) { put(pr, 1, { v: '合計', st: { bold: true, align: 'right' } }); put(pr, 2, { v: r.picks.reduce(function (t, x) { return t + x.pick; }, 0), f: 'SUM(C' + (top + 3) + ':C' + pr + ')', st: { border: true, align: 'right', bold: true, fill: 'FFE699' } }); pr++; }
       else { put(pr, 0, { v: '這一天沒有要撿的貨（需求都要裝，或沒有現貨）', st: { color: '7F7F7F' } }); pr++; }
     }
-    // 當天有好幾次換算時，各次加總另外寫在最下面（單條、包材的當天總數量）
     if (hasPick) heights[top] = 42;
-    var extraMerge = [], tot = null;
-    if (nums.length > 1) {
-      tot = compute(st.date); pr++;
-      var tt = pr; extraMerge.push('A' + (tt + 1) + ':C' + (tt + 1));
-      put(tt, 0, { v: md(st.date) + ' 當天加總（共 ' + nums.length + ' 次）', st: { bold: true, size: 26, align: 'center' } });
-      put(tt + 1, 0, { v: '單條品號', st: PH }); put(tt + 1, 1, { v: '單條', st: PH }); put(tt + 1, 2, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } });
-      put(tt + 1, 4, { v: '包材', st: { bold: true, align: 'center', border: true, fill: 'A9D08E' } }); put(tt + 1, 5, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } });
-      var k1 = tt + 2, k2 = tt + 2;
-      tot.singles.forEach(function (x) { put(k1, 0, { v: x.p.code || '', st: C_BOX }); put(k1, 1, { v: x.p.name || '', st: C_BOX }); put(k1, 2, { v: x.gift + x.direct, st: { border: true, align: 'right', bold: true, fill: 'FFF2CC' } }); k1++; });
-      tot.mats.forEach(function (m) { put(k2, 4, { v: m.m.name || X.materialLabel(m.m), st: C_BOX }); put(k2, 5, { v: m.qty, st: { border: true, align: 'right', fill: 'F8CBAD' } }); k2++; });
-      pr = Math.max(k1, k2, tt + 3);
-      heights[tt] = 42;
-    }
+    var extraMerge = [];
     var nRows = Math.max(grid.length, pr), rows = [];
     for (var i = 0; i < nRows; i++) { var rw = grid[i] || [], out = []; for (var j = 0; j < 8; j++) out.push(rw[j] == null ? '' : rw[j]); rows.push(out); }
     // A4 直式，寬、高都縮到剛好一頁
     var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-'), widths: [14, 26, 10, 3, 26, 11, 11, 13], rows: rows, noFreeze: true, merges: ['A1:C1'].concat(hasPick ? ['A' + (top + 1) + ':C' + (top + 1)] : []).concat(extraMerge), rowHeights: heights, page: { orient: 'portrait', fit: true, fitH: true, center: true, vcenter: false, margin: 0.4, footer: true } }]), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = '禮盒換算_' + st.date + (nums.length > 1 ? '_第' + (nums.indexOf(st.run) + 1) + '次' : '') + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+
+  // 當天加總（單條、包材）：另外一個檔案，不放在每一次的匯出裡；當天有 2 次以上才有
+  function exportTotalXlsx() {
+    if (typeof X.buildXlsx !== 'function') { X.toast('匯出功能還沒載入，請重新整理後再試'); return; }
+    var nums = runNums(st.date);
+    if (nums.length < 2) { X.toast('這一天只有 1 次換算，不用另外加總'); return; }
+    var tot = compute(st.date), grid = [], put = function (ri, ci, v) { (grid[ri] = grid[ri] || [])[ci] = v; };
+    var C_BOX = { border: true }, PH = { bold: true, align: 'center', border: true, fill: '9DC3E6' };
+    put(0, 0, { v: md(st.date) + ' 當天加總（共 ' + nums.length + ' 次）', st: { bold: true, size: 26, align: 'center' } });
+    put(1, 0, { v: '單條品號', st: PH }); put(1, 1, { v: '單條', st: PH }); put(1, 2, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'FFE699' } });
+    put(1, 4, { v: '包材', st: { bold: true, align: 'center', border: true, fill: 'A9D08E' } }); put(1, 5, { v: '總數量', st: { bold: true, align: 'center', border: true, fill: 'F8CBAD' } });
+    var k1 = 2, k2 = 2;
+    tot.singles.forEach(function (x) { put(k1, 0, { v: x.p.code || '', st: C_BOX }); put(k1, 1, { v: x.p.name || '', st: C_BOX }); put(k1, 2, { v: x.gift + x.direct, st: { border: true, align: 'right', bold: true, fill: 'FFF2CC' } }); k1++; });
+    tot.mats.forEach(function (m) { put(k2, 4, { v: m.m.name || X.materialLabel(m.m), st: C_BOX }); put(k2, 5, { v: m.qty, st: { border: true, align: 'right', fill: 'F8CBAD' } }); k2++; });
+    var nRows = Math.max(k1, k2, 3), rows = [];
+    for (var i = 0; i < nRows; i++) { var rw = grid[i] || [], out = []; for (var j = 0; j < 6; j++) out.push(rw[j] == null ? '' : rw[j]); rows.push(out); }
+    var blob = X.buildXlsx([{ name: md(st.date).replace('/', '-') + ' 加總', widths: [14, 26, 10, 3, 26, 11], rows: rows, noFreeze: true, merges: ['A1:F1'], rowHeights: { 0: 42 }, page: { orient: 'portrait', fit: true, fitH: true, center: true, vcenter: false, margin: 0.4, footer: true } }]), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = '禮盒換算_' + st.date + '_當天加總.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
   }
@@ -448,6 +457,7 @@
       else if (a === 'gc-next') { st.date = shift(st.date, 1); st.run = 1; render(el); bind(el); }
       else if (a === 'gc-today') { st.date = today(); st.run = 1; render(el); bind(el); }
       else if (a === 'gc-export') exportXlsx();
+      else if (a === 'gc-export-sum') exportTotalXlsx();
       else if (a === 'gc-pull') pullFromLedger(el);
       else if (a === 'gc-run') { st.run = Number(b.dataset.run) || 1; render(el); bind(el); }
       else if (a === 'gc-run-add') {
