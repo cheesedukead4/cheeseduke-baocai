@@ -23,7 +23,7 @@
     orderHistory: '過去訂單紀錄', seasons: '檔期設定',
     codeMap: '訂單品號對照', deptMap: '通路／部門對照', orderImports: '訂單匯入紀錄', pendingOrders: '待確認訂單',
     movements: '包材快速異動', stocktakes: '盤點紀錄',
-    packRecords: '裝盒回報', appSettings: '系統設定', hqStock: '總表現貨', purchaseOrders: '採購叫貨紀錄', orderChanges: '叫貨量異動歷程', materialLinks: '連動規則', giftConv: '禮盒換算（每天要裝的數量）', packCal: '折盒裝盒行事曆', giftConvLinkOff: '禮盒換算不同步到使用',  materialPools: '共用未折盒', materialPoolsSeeded: '共用未折盒預設（已建立）', materialPoolsGenericAdded: '共用袖套盒總包材已加入共用（已執行）', foldDepts: '折盒部門清單', deliveryNotes: '採購交貨備註', giftAdjust: '銷售預估調整', deliveryActuals: '實際下定量', foldHiddenMaterials: '折盒頁不顯示的包材', foldHiddenSeeded: '折盒頁隱藏預設（已建立）', materialLinksSeeded: '連動規則預設（已建立）', forecastChanges: '業績異動歷程', movementLog: '快速輸入修改歷程', singleForecast: '單條預估量', portalOrders: '入口網站訂單（實際銷售）', suppliers: '廠商資料表', seasonRecipes: '各檔期配方', seasonForecasts: '各檔期業績預估', calcRules: '計算規則', calcRulesLog: '計算規則修改紀錄', users: '人員與權限',
+    packRecords: '裝盒回報', appSettings: '系統設定', hqStock: '總表現貨', purchaseOrders: '採購叫貨紀錄', orderChanges: '叫貨量異動歷程', materialLinks: '連動規則', giftConv: '禮盒換算（每天要裝的數量）', deviceLog: '裝置同步紀錄', packCal: '折盒裝盒行事曆', giftConvLinkOff: '禮盒換算不同步到使用',  materialPools: '共用未折盒', materialPoolsSeeded: '共用未折盒預設（已建立）', materialPoolsGenericAdded: '共用袖套盒總包材已加入共用（已執行）', foldDepts: '折盒部門清單', deliveryNotes: '採購交貨備註', giftAdjust: '銷售預估調整', deliveryActuals: '實際下定量', foldHiddenMaterials: '折盒頁不顯示的包材', foldHiddenSeeded: '折盒頁隱藏預設（已建立）', materialLinksSeeded: '連動規則預設（已建立）', forecastChanges: '業績異動歷程', movementLog: '快速輸入修改歷程', singleForecast: '單條預估量', portalOrders: '入口網站訂單（實際銷售）', suppliers: '廠商資料表', seasonRecipes: '各檔期配方', seasonForecasts: '各檔期業績預估', calcRules: '計算規則', calcRulesLog: '計算規則修改紀錄', users: '人員與權限',
     packagingRecoveryOnce: '配方補回（已執行）', historicalGiftsOnce: '歷史禮盒補回（已執行）', giftCodeMigrationOnce: '禮盒編號校正（已執行）'
   };
 
@@ -46,6 +46,23 @@
   var pendingRender = false;
   var blocked = Object.create(null); // 雲端拒絕儲存的欄位 -> 錯誤訊息（再次修改或按「儲存並同步」才重試）
   var serverErrors = 0;
+  var cloudReadOk = false;           // 這次開啟後，是否已經成功讀到過一次雲端資料（沒讀到之前，不准上傳任何東西）
+  var massOkUntil = 0;               // 使用者剛在「清空全部資料」輸入確認字樣後的一小段時間內，不再另外攔截大量刪除
+
+  // ---------- 這台裝置的代號（每次上傳都帶著，重大操作會記在「裝置同步紀錄」）----------
+  var devCache = null;
+  function deviceInfo() {
+    if (devCache) return devCache;
+    var id = '';
+    try { id = nativeGet.call(localStorage, 'cms_device_id') || ''; } catch (e) {}
+    if (!id) { id = Math.random().toString(36).slice(2, 6).toUpperCase(); try { nativeSet.call(localStorage, 'cms_device_id', id); } catch (e) {} }
+    var ua = navigator.userAgent || '';
+    var os = /iPhone|iPad|iPod/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '未知系統';
+    var br = /Claude\//.test(ua) || /Electron\//.test(ua) ? 'Claude內建瀏覽器' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '未知瀏覽器';
+    var app = false; try { app = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) {}
+    devCache = { id: id, name: os + ' ' + br + (app ? '（主畫面App）' : '') + ' #' + id };
+    return devCache;
+  }
 
   function lsRef() { try { return window.localStorage; } catch (e) { return null; } }
   function isAppKey(store, k) { return k === APP_KEY && store === lsRef(); }
@@ -351,6 +368,7 @@
       });
     }).then(function (res) {
       pulling = false;
+      cloudReadOk = true; // 成功讀到雲端了，之後才准上傳
       if (rec) { window.__cmsCloudRebase = false; saveMeta(); }
       status.lastSync = Date.now();
       if (unresolved) setStatus('conflict');
@@ -463,15 +481,25 @@
     var cfg = getConfig();
     if (!cfg || !dirty.size || unresolved || window.__cmsCloudRebase) return Promise.resolve();
     if (pushing || pulling) { schedulePush(800); return Promise.resolve(); }
+    // 保護 1：這次開啟後還沒成功讀到雲端資料，不上傳（避免用空的或預設的資料蓋掉雲端）；讀到之後 pull 會自動接著上傳
+    if (!cloudReadOk) { pull({ initial: true }); return Promise.resolve(); }
     var keys = Array.from(dirty).filter(function (k) { return !blocked[k]; }), sent = {}, changes = {};
     if (!keys.length) { setStatus('error', blockedMsg()); return Promise.resolve(); }
+    // 保護 2：一次要刪掉 3 項以上的雲端資料，先問清楚（通常是誤按「清空全部資料」或資料被重設）
+    var delKeys = keys.filter(function (k) { return !(k in parts) && (vers[k] | 0) > 0; });
+    if (delKeys.length >= 3 && Date.now() > massOkUntil) {
+      var names = delKeys.slice(0, 8).map(label).join('、') + (delKeys.length > 8 ? ' 等' : '');
+      var okMass = window.confirm('警告：這台裝置要把雲端的 ' + delKeys.length + ' 項資料刪除（' + names + '）。\n\n這通常是誤按「清空全部資料」，或這台裝置的資料被重設了。\n\n按「取消」＝放棄這台裝置的修改，改回雲端的資料（建議）。\n按「確定」＝照做，刪除會同步給所有人。');
+      if (!okMass) { discardLocal(); return Promise.resolve(); }
+      massOkUntil = Date.now() + 60000;
+    }
     pushing = true;
     setStatus('syncing', '上傳中…');
     keys.forEach(function (k) {
       sent[k] = k in parts ? parts[k] : null;
       changes[k] = { base: vers[k] | 0, value: sent[k] };
     });
-    return apiPost(cfg, { action: 'put', changes: changes, by: cfg.name || '' }).then(function (j) {
+    return apiPost(cfg, { action: 'put', changes: changes, by: cfg.name || '', dev: deviceInfo().name }).then(function (j) {
       pushing = false; retryDelay = 4000; serverErrors = 0;
       var puts = {}, dels = [];
       Object.keys(j.applied || {}).forEach(function (k) {
@@ -489,6 +517,8 @@
       puts.meta = metaRecord();
       idbWrite(puts, dels);
       status.lastSync = Date.now();
+      var appliedKeys = Object.keys(j.applied || {});
+      if (appliedKeys.length) emit('pushed', { dev: deviceInfo().name, keys: appliedKeys, deleted: appliedKeys.filter(function (k) { return sent[k] === null; }).map(label) });
       var conflictKeys = Object.keys(j.conflicts || {});
       if (conflictKeys.length) {
         // 有人搶先更新：下載後自動合併再上傳
@@ -506,6 +536,15 @@
       setStatus(e.code === 'server' ? 'error' : 'offline', e.message);
       schedulePush(retryDelay); retryDelay = Math.min(retryDelay * 2, 60000);
     });
+  }
+  // 放棄這台裝置尚未上傳的修改，改回雲端的資料
+  function discardLocal() {
+    var dels = [];
+    Array.from(dirty).forEach(function (k) { dirty.delete(k); delete bases[k]; dels.push('b:' + k); vers[k] = 0; });
+    var puts = { meta: metaRecord() };
+    idbWrite(puts, dels);
+    setStatus('syncing', '正在改回雲端的資料…');
+    return pull();
   }
   function blockedMsg() {
     var k = Object.keys(blocked)[0];
@@ -617,6 +656,8 @@
       return pull().then(function (ok) { return push().then(function () { return ok; }); });
     },
     resolveConflicts: resolveConflicts,
+    device: function () { return deviceInfo().name; },
+    allowMassDelete: function (ms) { massOkUntil = Date.now() + (ms || 60000); },
     wipeLocal: wipeLocal,
     test: function (cfg) { return apiGet(cfg, { action: 'meta' }, 15000); },
     saveConfig: function (cfg) {
