@@ -100,7 +100,7 @@
     },
     packDay: {
       label: '裝盒（每日作業）', type: 'object',
-      fields: { '（日期 YYYY-MM-DD）': '{ "第幾次": { items: { 禮盒 id: 實際裝了幾盒 }, by, at } }：現場填的實際裝盒數，預計數來自禮盒換算的「需裝」；只做回報與對照，不影響庫存' }
+      fields: { '（日期 YYYY-MM-DD）': '{ "第幾次": { items: { 禮盒 id: 實際裝了幾盒 }, by, at }, _single: { 單條 id: 當天進貨數量 } }：現場填的實際裝盒數、單條進貨數，預計數來自禮盒換算的「需裝」；只做回報與對照，不影響庫存' }
     },
     deviceLog: {
       label: '裝置同步紀錄', type: 'array',

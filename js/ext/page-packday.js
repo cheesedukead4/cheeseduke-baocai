@@ -3,7 +3,8 @@
  *  - 把「禮盒換算」當天（可選第幾次）要裝的禮盒帶進來：預計＝禮盒換算的「需裝」（需求扣掉現貨撿貨後要裝的盒數）。
  *  - 現場填「實際裝了幾盒」，旁邊自動算差異；「帶入禮盒換算」＝把預計數填進還沒填的實際格，再改有差的就好。
  *  - 只是回報、對照：不扣任何庫存（包材、單條仍然只由禮盒換算的「使用」扣），所以不會重複計算。
- *  - 資料：db.packDay[日期][第幾次] = { items: { 禮盒 id: 實際盒數 }, by, at }。
+ *  - 單條進貨：當天收到的單條數量（每天一份，不分第幾次），旁邊列出禮盒換算這一次需要的單條對照；只是登記，不改任何庫存。
+ *  - 資料：db.packDay[日期][第幾次] = { items: { 禮盒 id: 實際盒數 }, by, at }；db.packDay[日期]._single = { 單條 id: 進貨數量 }。
  *    （2026-10-15 取消的舊「裝盒回報」packRecords 不受影響，也不再使用。）
  */
 (function (X) {
@@ -33,6 +34,51 @@
     var all = X.ensure('packDay'), day = all[date] || (all[date] = {}), o = day[String(run)] || (day[String(run)] = { items: {} });
     if (!isObj(o.items)) o.items = {};
     return o;
+  }
+
+  function singleIn(date) {
+    var all = X.get('packDay'), day = isObj(all) && isObj(all[date]) ? all[date] : null;
+    return day && isObj(day._single) ? day._single : {};
+  }
+  function setSingleIn(date, pid, raw) {
+    var all = X.ensure('packDay'), day = all[date] || (all[date] = {}), t = String(raw == null ? '' : raw).trim();
+    if (!isObj(day._single)) day._single = {};
+    if (t === '') delete day._single[pid];
+    else { var n = Math.max(0, Math.round(Number(t))); if (!isFinite(n)) return false; day._single[pid] = n; }
+    if (!Object.keys(day._single).length) delete day._single;
+    if (!Object.keys(day).length) delete all[date];
+    return true;
+  }
+  // 單條進貨列：這一次禮盒換算需要的單條（禮盒＋單賣），加上已登記進貨的、以及手動加進來的
+  var extraSingles = {};
+  function singleRows(date, run) {
+    var f = gc(), need = {}, rows = [], seen = {}, rec = singleIn(date);
+    (f ? f.compute(date, run).singles || [] : []).forEach(function (x) { if (x && x.p) need[String(x.p.id)] = num(x.gift) + num(x.direct); });
+    var byId = {}; X.products().filter(Boolean).forEach(function (p) { byId[String(p.id)] = p; });
+    var ids = Object.keys(need).concat(Object.keys(rec)).concat(Object.keys(extraSingles[date] || {}));
+    ids.forEach(function (id) {
+      if (seen[id] || !byId[id] || !isSingle(byId[id])) return; seen[id] = 1;
+      rows.push({ p: byId[id], need: need[id] || 0, got: rec[id] });
+    });
+    return rows.sort(function (a, b) { return codeCmp(a.p, b.p); });
+  }
+  function singleCard(date, run) {
+    var rows = singleRows(date, run);
+    var cols = [
+      { label: '品號', render: function (r) { return esc(r.p.code || ''); } },
+      { label: '單條', render: function (r) { return '<span style="white-space:normal">' + esc(r.p.name || '') + '</span>'; } },
+      { label: '這一次需要', num: true, render: function (r) { return r.need > 0 ? '<b>' + esc(fmt(r.need, 2)) + '</b>' : '<span class="small" style="color:#9aa">—</span>'; } },
+      { label: '當天進貨', num: true, render: function (r) {
+        return '<input type="number" inputmode="numeric" min="0" step="1" data-pks="' + esc(String(r.p.id)) + '" aria-label="' + esc((r.p.name || '') + ' 單條進貨數') + '" value="' + (r.got == null || r.got === '' ? '' : esc(String(r.got))) + '" style="width:92px;padding:8px;border:1px solid var(--line-strong,#cfd8c8);border-radius:8px;font:inherit;font-size:18px;text-align:right">';
+      } }
+    ];
+    var shown = {}; rows.forEach(function (r) { shown[String(r.p.id)] = 1; });
+    var opts = '<option value="">＋ 加入其他單條…</option>' + X.products().filter(function (p) { return p && isSingle(p) && !shown[String(p.id)]; }).sort(codeCmp).map(function (p) { return '<option value="' + esc(String(p.id)) + '">' + esc((p.code ? p.code + ' ' : '') + (p.name || '')) + '</option>'; }).join('');
+    var tot = rows.reduce(function (t, r) { return t + (r.got != null && r.got !== '' ? num(r.got) : 0); }, 0);
+    return X.ui.card('單條進貨（' + md(date) + '）', X.ui.table(cols, rows, { empty: '這一次沒有需要的單條。要登記進貨，從下面「加入其他單條」選。' }) +
+      '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 0"><select id="pkAddSingle" aria-label="加入其他單條" style="padding:8px;border:1px solid var(--line-strong,#cfd8c8);border-radius:8px;font:inherit">' + opts + '</select>' +
+      '<span id="pkSingleTotal">當天單條進貨共 <b>' + esc(fmt(tot, 2)) + '</b></span></div>' +
+      '<p class="small" style="margin:8px 0 0">單條進貨<b>只是登記</b>（當天收到幾條），不會改任何庫存；「這一次需要」來自禮盒換算的單條需求（禮盒用的加單賣的）。進貨數是整天一份，不分第幾次。</p>');
   }
 
   // 這一次的列：禮盒換算的禮盒（預計＝需裝），加上已填過實際但現在沒有預計的品項（不讓資料藏起來）
@@ -96,7 +142,7 @@
     var s = saved(st.date, st.run);
     var note = X.ui.banner('info', '這一頁只是<b>回報與對照</b>：預計數來自「禮盒換算」，現場填實際裝了幾盒；<b>不會扣任何庫存</b>（包材、單條仍由禮盒換算的「使用」扣），所以不會重複計算。') +
       (s.at ? '<p class="small" style="margin:0 0 8px">最後修改：' + esc(s.by || '') + ' ' + esc(X.fmtTime ? X.fmtTime(Number(s.at)) : '') + '</p>' : '');
-    el.innerHTML = bar + tabs + note + X.ui.card(md(st.date) + (nums.length > 1 ? ' 第 ' + st.run + ' 次' : '') + ' 裝盒', body);
+    el.innerHTML = bar + tabs + note + X.ui.card(md(st.date) + (nums.length > 1 ? ' 第 ' + st.run + ' 次' : '') + ' 裝盒', body) + (f ? singleCard(st.date, st.run) : '');
   }
 
   function setActual(date, run, pid, raw) {
@@ -112,6 +158,14 @@
     var timer = 0;
     el.onchange = function (e) {
       var t = e.target;
+      if (t.id === 'pkAddSingle') { if (t.value) { (extraSingles[st.date] = extraSingles[st.date] || {})[t.value] = 1; render(el); } return; }
+      if (t.matches && t.matches('[data-pks]')) {
+        if (!setSingleIn(st.date, t.dataset.pks, t.value)) return;
+        X.save({ silent: true });
+        var s1 = el.querySelector('#pkSingleTotal'), rec = singleIn(st.date), sum = Object.keys(rec).reduce(function (a, k) { return a + num(rec[k]); }, 0);
+        if (s1) s1.innerHTML = '當天單條進貨共 <b>' + esc(fmt(sum, 2)) + '</b>';
+        return;
+      }
       if (t.id === 'pkDate') { if (DATE_RE.test(t.value)) { st.date = t.value; st.run = 1; render(el); } return; }
       if (t.matches && t.matches('[data-pk]')) {
         if (!setActual(st.date, st.run, t.dataset.pk, t.value)) return;
